@@ -8,9 +8,8 @@ description: |
   ethereum-package generates two runs with timeskip: the first finalizes, the
   second forks from it at the split slot and never finalizes. The second
   run's beacon nodes are kept off the first run's by a disruptoor `cl_p2p`
-  partition, and their execution clients are peerless for the whole run, so
-  the only way they learn about the first run is through their own beacon
-  node. Their validator clients wait until that beacon node follows the
+  partition, and their execution clients have no devp2p peers, so the only
+  way they learn about the first run is through their own beacon node. Their validator clients wait until that beacon node follows the
   first run, then sign on it.
 
   1. Pre-heal: the runs' prefixes match; the first run finalized past the
@@ -22,9 +21,15 @@ description: |
      second-run beacon node has a first-run peer.
   3. Post-heal, per second-run EL, waiting up to followTimeoutMinutes (JSON-RPC and beacon API only): its block
      after the last common block is the first run's, the time that happened,
-     the time its beacon node stopped being optimistic, block hash and state
-     root equal to the first run's at fixed heights, the head converging, and
-     still no peers.
+     the time its own head became a first-run block (the local reorg, done
+     with no peers), the time its beacon node stopped being optimistic,
+     block hash and state root equal to the first run's at fixed heights, and
+     the head converging. Once an EL's local reorg is done, and only then,
+     the playbook gives it devp2p peers with admin_addPeer to every
+     first-run EL (peerAfterLocalReorg), so it can fetch payloads it
+     answered SYNCING to while it unwound; catching up after that is a
+     separate, secondary result. An EL that never finishes its local reorg
+     never gets peers.
   4. Release: the second run's validators attest on the first run (liveness)
      and propose on it.
 
@@ -44,6 +49,7 @@ config:
   bValidators: "" # Validator index ranges of every second-run node, e.g. "288-303,304-319".
   followTimeoutMinutes: 60 # How long each second-run node may take to follow the first run.
   releaseEpochs: 2 # Epochs of validator duties checked after every node followed.
+  peerAfterLocalReorg: true # Give a second-run EL devp2p peers (admin_addPeer to every first-run EL) once its local reorg is done.
 tasks:
 - name: run_javascript
   id: pre
@@ -195,11 +201,12 @@ tasks:
       LAST_COMMON_EL: tasks.pre.outputs.lastCommonEl
       FIRST_A: tasks.pre.outputs.firstA
       DEPTH: tasks.pre.outputs.depth
+      PEER_AFTER_LOCAL_REORG: peerAfterLocalReorg
     script: |
       const tryGet = async (url) => { try { const r = await fetch(url, { headers: { accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
-      const rpc = async (url, method, params) => {
+      const rpc = async (url, method, params, timeoutMs = 30000) => {
         try {
-          const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+          const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
           const doc = await r.json();
           return doc.error ? { error: doc.error } : { result: doc.result };
         } catch (e) { return { error: String(e) }; }
@@ -210,6 +217,12 @@ tasks:
       const firstNumber = env.LAST_COMMON_EL.number + 1;
       const firstA = await block(aNode.rpc, firstNumber);
       const now = () => Date.now() / 1000 - env.HEAL_AT;
+      const peerAfterLocalReorg = String(env.PEER_AFTER_LOCAL_REORG) !== 'false';
+      const aEnodes = [];
+      for (const a of env.A_NODES) {
+        const info = await rpc(a.rpc, 'admin_nodeInfo', []);
+        if (info.result && info.result.enode) aEnodes.push(info.result.enode);
+      }
       const deadline = Date.now() + env.FOLLOW_TIMEOUT_MIN * 60000;
       const state = Object.fromEntries(env.B_NODES.map(n => [n.name, { depth: env.DEPTH[n.name] }]));
       let pending = [...env.B_NODES];
@@ -220,6 +233,29 @@ tasks:
           if (s.switch_s === undefined) {
             const b = await block(n.rpc, firstNumber);
             if (b && b.hash === firstA.hash) { s.switch_s = now(); console.log(`${n.name}: EL has the first run's block ${firstNumber} after ${s.switch_s.toFixed(1)}s`); }
+          }
+          // The local reorg is done once the EL's own head is a first-run block past the split; only then may it have
+          // devp2p peers, so the reorg itself is measured peerless and an EL that never gets there stays peerless.
+          if (s.switch_s !== undefined && s.local_reorg_s === undefined) {
+            const head = await block(n.rpc, 'latest');
+            const number = head ? parseInt(head.number, 16) : 0;
+            const a = number >= firstNumber ? await block(aNode.rpc, number) : null;
+            if (a && a.hash === head.hash) {
+              s.local_reorg_s = now();
+              s.local_reorg_head = number;
+              const peers = await rpc(n.rpc, 'net_peerCount', []);
+              s.peers_at_local_reorg = peers.result ?? peers.error;
+              console.log(`${n.name}: EL's own head is the first run's block ${number} (local reorg done, net_peerCount ${JSON.stringify(s.peers_at_local_reorg)}) after ${s.local_reorg_s.toFixed(1)}s`);
+              if (peerAfterLocalReorg) {
+                s.add_peer = [];
+                for (const enode of aEnodes) {
+                  const r = await rpc(n.rpc, 'admin_addPeer', [enode], 60000);
+                  s.add_peer.push({ enode: enode.slice(0, 24), result: r.result ?? null, error: r.error ?? null });
+                }
+                s.peered_s = now();
+                console.log(`${n.name}: admin_addPeer to the first run's ${aEnodes.length} ELs after ${s.peered_s.toFixed(1)}s: ${JSON.stringify(s.add_peer)}`);
+              }
+            }
           }
           const [hb, sy, fb] = await Promise.all([tryGet(`${n.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/node/syncing`), tryGet(`${n.beacon}/eth/v1/beacon/states/head/finality_checkpoints`)]);
           s.last = { t: now(), head: hb && hb.data.header.message.slot, optimistic: sy && sy.data.is_optimistic, syncing: sy && sy.data.is_syncing, finalized: fb && fb.data.finalized.epoch };
@@ -252,14 +288,16 @@ tasks:
           if (!converged) await sleep(1500);
         }
         const peers = await rpc(n.rpc, 'net_peerCount', []);
-        check(`post4 ${n.name} EL head converges on the first run's, still peerless`, converged && peers.result === '0x0',
-          { a_head: a && a.number, b_head: b && b.number, net_peerCount: peers });
+        const peerless = s.peers_at_local_reorg === undefined ? peers.result === '0x0' : s.peers_at_local_reorg === '0x0';
+        check(`post4 ${n.name} EL head converges on the first run's, peerless until its local reorg`, converged && peerless,
+          { a_head: a && a.number, b_head: b && b.number, local_reorg_s: s.local_reorg_s, peers_at_local_reorg: s.peers_at_local_reorg, peered_s: s.peered_s, net_peerCount: peers });
         s.converged = converged;
       }
       setOutputJSON('nodes', state);
       setOutputJSON('gates', gates);
-      const rows = env.B_NODES.map(n => { const s = state[n.name]; return `| ${n.name} | ${s.depth} | ${s.switch_s === undefined ? '-' : s.switch_s.toFixed(1)} | ${s.follow_s === undefined ? '-' : s.follow_s.toFixed(1)} |`; });
-      appendTestResult(`## Post-heal\n\n| node | depth | EL on first run (s) | follows, not optimistic (s) |\n|---|---|---|---|\n${rows.join('\n')}\n\n${gates.map(g => `- ${g.ok ? 'PASS' : 'FAIL'} ${g.gate}`).join('\n')}\n\n`);
+      const f = (x) => x === undefined ? '-' : x.toFixed(1);
+      const rows = env.B_NODES.map(n => { const s = state[n.name]; return `| ${n.name} | ${s.depth} | ${f(s.switch_s)} | ${f(s.local_reorg_s)} | ${f(s.peered_s)} | ${f(s.follow_s)} |`; });
+      appendTestResult(`## Post-heal\n\n| node | depth | EL has first-run block (s) | local reorg done, peerless (s) | EL peers added (s) | follows, not optimistic (s) |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n\n${gates.map(g => `- ${g.ok ? 'PASS' : 'FAIL'} ${g.gate}`).join('\n')}\n\n`);
       writeResultFile('post-heal.json', JSON.stringify({ heal_at: env.HEAL_AT, nodes: state, gates }, null, 1));
 
 - name: run_javascript
