@@ -1,8 +1,8 @@
 # Auto-generated playbook index
-# Generated: 2026-07-07T07:50:04Z
+# Generated: 2026-12-02T15:59:45Z
 # DO NOT EDIT MANUALLY - regenerate via `make generate-playbook-index`.
 
-generated: 2026-07-07T07:50:04Z
+generated: 2026-12-02T15:59:45Z
 folders:
   - path: api-compatibility
     name: API Compatibility
@@ -173,6 +173,48 @@ playbooks:
       - rpc
       - utility
     timeout: 1h
+  - file: dev/fast-forward-deep-reorg.yaml
+    id: fast-forward-deep-reorg
+    name: Fast-forward deep reorg (EIP-8252)
+    description: |-
+      Heals an ethereum-package `fast_forward.runs` network and checks that the
+      second run's execution clients reorg onto the first run using only their
+      own disk (EIP-8252).
+
+      ethereum-package generates two runs with timeskip: the first finalizes, the
+      second forks from it at the split slot and never finalizes. The second
+      run's beacon nodes are kept off the first run's by a disruptoor `cl_p2p`
+      partition, and their execution clients are peerless for the whole run, so
+      the only way they learn about the first run is through their own beacon
+      node. Their validator clients wait until that beacon node follows the
+      first run, then sign on it.
+
+      1. Pre-heal: the runs' prefixes match; the first run finalized past the
+         split; every second-run beacon node is finalized in the prefix and sits
+         at its run's tip; every second-run EL is at that tip, has no block of the
+         first run and has no peers; a first-run node serves every block and
+         envelope from the second run's finalized slot on.
+      2. Heal: removes the partition from disruptoor and waits until a
+         second-run beacon node has a first-run peer.
+      3. Post-heal, per second-run EL, waiting up to followTimeoutMinutes (JSON-RPC and beacon API only): its block
+         after the last common block is the first run's, the time that happened,
+         the time its beacon node stopped being optimistic, block hash and state
+         root equal to the first run's at fixed heights, the head converging, and
+         still no peers.
+      4. Release: the second run's validators attest on the first run (liveness)
+         and propose on it.
+
+      Every input comes from ethereum-package, which adds this playbook to
+      assertoor's tests for `fast_forward.runs`.
+    version: 1.0.0
+    tags:
+      - fast-forward
+      - timeskip
+      - disruptoor
+      - kurtosis
+      - reorg
+      - eip-8252
+    timeout: 72h
   - file: dev/fund-wallet.yaml
     id: fund-wallet
     name: Send funds to an address
@@ -655,6 +697,43 @@ playbooks:
       - queue
       - eip-8282
     timeout: 1h
+  - file: gloas-dev/deploy-eip8282-contracts.yaml
+    id: deploy-eip8282-contracts
+    name: 'GLOAS: Deploy EIP-8282 builder request contracts (pre-fork)'
+    description: |-
+      Deploys the EIP-8282 builder deposit (request type 0x03) and builder exit
+      (request type 0x04) system contracts onto a running devnet BEFORE the GLOAS
+      fork activates.
+
+      glamsterdam-devnet-7 deliberately omits these predeploys from genesis
+      (DEPLOY_EIP8282_CONTRACTS=false in the genesis generator) to exercise the
+      mainnet-like deployment workflow: from GLOAS activation onward every block
+      is INVALID unless both contracts exist, so they must be deployed as regular
+      transactions pre-fork. Intended to be registered as a startup test so the
+      contracts land right after the devnet comes up.
+
+      Deployment goes through the deterministic CREATE2 factory (predeployed in
+      devnet genesis as a well-known contract) using the vanity-mined salts from
+      ethereum/execution-specs#3091 — CREATE2(factory, salt, initcode) yields the
+      canonical ...8282 addresses the clients expect. The factory REVERTS when
+      CREATE2 fails (including the already-deployed collision case), so a
+      successful receipt is proof of deployment.
+
+      Idempotent: an eth_call precheck against the builder deposit contract's fee
+      getter detects existing code and skips deployment, so restarts of a
+      startup-scheduled run stay green. The exit contract cannot be prechecked the
+      same way — its constructor arms the slot-0 excess inhibitor, which makes its
+      fee getter revert by design until the first post-GLOAS system call — so its
+      deployment is asserted via the deploy receipt (both contracts only ever
+      deploy as a pair).
+    version: 1.0.0
+    tags:
+      - gloas
+      - builder
+      - eip-8282
+      - deployment
+      - prefork
+    timeout: 30m
   - file: gloas-dev/exit-builders.yaml
     id: exit-builders
     name: 'GLOAS: Exit builders deposited by prefork-queue-fill-public'
