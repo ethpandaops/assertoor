@@ -986,20 +986,16 @@ func (t *Task) getExecutionRequests(block *consensus.Block, blockData *spec.Vers
 		return payload.Message.ExecutionRequests, true
 	}
 
-	versioned, err := blockData.ExecutionRequests()
-	if err != nil {
+	requests, err := blockData.ExecutionRequests()
+	if err != nil || requests == nil {
 		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return nil, false
 	}
 
-	deposits, _ := versioned.Deposits()
-	withdrawals, _ := versioned.Withdrawals()
-	consolidations, _ := versioned.Consolidations()
-
 	return &gloas.ExecutionRequests{
-		Deposits:       deposits,
-		Withdrawals:    withdrawals,
-		Consolidations: consolidations,
+		Deposits:       requests.Deposits,
+		Withdrawals:    requests.Withdrawals,
+		Consolidations: requests.Consolidations,
 	}, true
 }
 

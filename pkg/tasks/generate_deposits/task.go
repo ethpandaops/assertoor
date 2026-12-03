@@ -405,15 +405,12 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 				// Electra: execution requests are in the beacon block body
 				execRequests, err := blockData.ExecutionRequests()
 				if err == nil && execRequests != nil {
-					deposits, err := execRequests.Deposits()
-					if err == nil {
-						for _, depositReq := range deposits {
-							pubkeyStr := depositReq.Pubkey.String()
-							if pendingPubkeys[pubkeyStr] {
-								delete(pendingPubkeys, pubkeyStr)
+					for _, depositReq := range execRequests.Deposits {
+						pubkeyStr := depositReq.Pubkey.String()
+						if pendingPubkeys[pubkeyStr] {
+							delete(pendingPubkeys, pubkeyStr)
 
-								includedCount++
-							}
+							includedCount++
 						}
 					}
 				}
