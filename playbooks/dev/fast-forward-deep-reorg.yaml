@@ -9,33 +9,41 @@ description: |
   second forks from it at the split slot and never finalizes. The second
   run's beacon nodes are kept off the first run's by a disruptoor `cl_p2p`
   partition, and their execution clients have no devp2p peers, so the only
-  way they learn about the first run is through their own beacon node. Their validator clients wait until that beacon node follows the
-  first run, then sign on it.
+  way they learn about the first run is through their own beacon node. Their
+  validator clients wait until that beacon node follows the first run, then
+  sign on it.
 
-  1. Pre-heal: the runs' prefixes match; the first run finalized past the
-     split; every second-run beacon node is finalized in the prefix and sits
-     at its run's tip; every second-run EL is at that tip, has no block of the
-     first run and has no peers; a first-run node serves every block and
-     envelope from the second run's finalized slot on.
-  2. Heal: removes the partition from disruptoor and waits until a
-     second-run beacon node has a first-run peer.
-  3. Post-heal, per second-run EL, waiting up to followTimeoutMinutes (JSON-RPC and beacon API only): its block
-     after the last common block is the first run's, the time that happened,
-     the time its own head became a first-run block (the local reorg, done
-     with no peers), the time its beacon node stopped being optimistic,
-     block hash and state root equal to the first run's at fixed heights, and
-     the head converging. Once an EL's local reorg is done, and only then,
-     the playbook gives it devp2p peers with admin_addPeer to every
-     first-run EL (peerAfterLocalReorg), so it can fetch payloads it
-     answered SYNCING to while it unwound; catching up after that is a
-     separate, secondary result. An EL that never finishes its local reorg
-     never gets peers.
-  4. Release: the second run's validators attest on the first run (liveness)
-     and propose on it.
+  1. Pre-heal, retried for up to gateRetrySeconds: the runs' prefixes match;
+     the first run finalized past the split; every second-run beacon node is
+     finalized in the prefix and sits at its run's tip; every second-run EL is
+     at that tip, has none of a sample of the first run's blocks, has no
+     finalized block past the last common one and has no peers; the second
+     run's watermark covers every block and attestation its validators
+     signed; no validator proposed on both runs. Then a first-run node must
+     serve every block of the first run's manifest from the second run's
+     finalized slot on, and the envelope of each block that has one.
+  2. Heal: removes the runs partition from disruptoor (leaving every other
+     rule) and waits until a second-run beacon node has a first-run peer.
+  3. Post-heal, per second-run EL, waiting up to followTimeoutMinutes: when
+     its block after the last common block becomes the first run's; when
+     its own head becomes a first-run block (the local reorg, which must
+     happen with no peers: its peer count is sampled throughout); when its
+     beacon node follows the first run's head, explicitly not syncing and
+     not optimistic; block hash and state root equal to the first run's at
+     fixed heights; and its head converging. Once an EL's local reorg is
+     done, and only then, it gets devp2p peers with admin_addPeer to every
+     first-run EL (peerAfterLocalReorg), so it can fetch payloads it answered
+     SYNCING to while it unwound; catching up after that is a separate,
+     secondary result. An EL that never finishes its local reorg never gets
+     peers.
+  4. Release, from the second full epoch after the post-heal checks: the
+     second run's validators participate (liveness) on the first run,
+     propose in the slots they are assigned, and none is slashed.
 
   Every input comes from ethereum-package, which adds this playbook to
-  assertoor's tests for `fast_forward.runs`.
-version: 1.0.0
+  assertoor's tests for `fast_forward.runs`. Whatever the outcome, the
+  cleanup removes the runs partition, and only it.
+version: 1.1.0
 tags: [fast-forward, timeskip, disruptoor, kurtosis, reorg, eip-8252]
 timeout: 72h
 config:
@@ -47,6 +55,7 @@ config:
   aNodes: [] # First-run nodes: [{name, beacon, rpc}]; the first one is the reference node.
   bNodes: [] # Second-run nodes: [{name, beacon, rpc, validators: "first-last,..."}].
   bValidators: "" # Validator index ranges of every second-run node, e.g. "288-303,304-319".
+  gateRetrySeconds: 120 # How long the pre-heal gates are retried before they fail.
   followTimeoutMinutes: 60 # How long each second-run node may take to follow the first run.
   releaseEpochs: 2 # Epochs of validator duties checked after every node followed.
   peerAfterLocalReorg: true # Give a second-run EL devp2p peers (admin_addPeer to every first-run EL) once its local reorg is done.
@@ -54,7 +63,7 @@ tasks:
 - name: run_javascript
   id: pre
   title: "Pre-heal gates"
-  timeout: 30m
+  timeout: 2h
   config:
     envVars:
       WORKER_A: workerAUrl
@@ -62,84 +71,155 @@ tasks:
       A_NODES: aNodes
       B_NODES: bNodes
       SPLIT_SLOT: splitSlot
+      RETRY_S: gateRetrySeconds
     script: |
+      const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      const fetchJson = async (url, init) => {
+        const r = await fetch(url, { ...init, headers: { accept: 'application/json', ...(init && init.headers) }, signal: AbortSignal.timeout(30000) });
+        return { status: r.status, body: r.ok ? await r.json() : await r.text() };
+      };
       const get = async (url) => {
-        const r = await fetch(url, { headers: { accept: 'application/json' } });
-        if (!r.ok) throw new Error(`GET ${url}: ${r.status}`);
-        return r.json();
+        const r = await fetchJson(url);
+        if (r.status !== 200) throw new Error(`GET ${url}: ${r.status} ${r.body}`);
+        return r.body;
       };
       const tryGet = async (url) => { try { return await get(url); } catch (e) { return null; } };
       const rpc = async (url, method, params) => {
         try {
-          const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-          const doc = await r.json();
-          return doc.error ? { error: doc.error } : { result: doc.result };
+          const r = await fetchJson(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+          return r.body.error ? { error: r.body.error } : { result: r.body.result };
         } catch (e) { return { error: String(e) }; }
       };
-      const S = Number(env.SPLIT_SLOT);
-      const gates = [];
-      const check = (gate, ok, detail) => {
-        gates.push({ gate, ok: !!ok, detail });
-        console.log(`${ok ? 'PASS' : 'FAIL'} ${gate}: ${JSON.stringify(detail)}`);
+      const rpcBatch = async (url, calls) => {
+        try {
+          const r = await fetchJson(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params }))) });
+          return Array.isArray(r.body) ? r.body.sort((a, b) => a.id - b.id) : null;
+        } catch (e) { return null; }
       };
-
+      const S = Number(env.SPLIT_SLOT);
+      const aNode = env.A_NODES[0];
       const [ma, mb, sa, sb] = await Promise.all([
         get(`${env.WORKER_A}/v1/manifest`), get(`${env.WORKER_B}/v1/manifest`),
         get(`${env.WORKER_A}/v1/summary`), get(`${env.WORKER_B}/v1/summary`),
       ]);
       const split = sb.split;
-      const prefix = (m) => m.blocks.filter(b => b.slot < S).map(b => `${b.slot}:${b.root}:${b.el_block_hash}`);
-      const pa = prefix(ma), pb = prefix(mb);
-      check('pre1 prefixes match', pa.length > 0 && pa.join() === pb.join() && sa.split.last_common_root === split.last_common_root,
-        { prefix_blocks: pa.length, last_common_slot: split.last_common_slot, last_common_el: split.last_common_el_block_number });
-
-      const spe = Number((await get(`${env.A_NODES[0].beacon}/eth/v1/config/spec`)).data.SLOTS_PER_EPOCH);
-      const aNode = env.A_NODES[0];
-      const fa = await tryGet(`${aNode.beacon}/eth/v1/beacon/states/head/finality_checkpoints`);
-      const aFinalized = fa ? Number(fa.data.finalized.epoch) : -1;
-      check('pre2 first run finalized past the split', aFinalized * spe >= S + 2 * spe, { node: aNode.name, finalized_epoch: aFinalized, split_slot: S });
-
+      const spe = Number((await get(`${aNode.beacon}/eth/v1/config/spec`)).data.SLOTS_PER_EPOCH);
       const prefixRoots = new Map(mb.blocks.filter(b => b.slot < S).map(b => [b.root, b]));
       const bTip = mb.blocks[mb.blocks.length - 1];
-      const firstA = ma.blocks.find(b => b.slot >= S);
-      const depth = {};
-      let finSlot = Infinity;
-      for (const n of env.B_NODES) {
-        const [hb, fb] = await Promise.all([tryGet(`${n.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/beacon/states/head/finality_checkpoints`)]);
-        const finBlock = fb && prefixRoots.get(fb.data.finalized.root);
-        finSlot = Math.min(finSlot, finBlock ? finBlock.slot : 0);
-        check(`pre3 ${n.name} finalized in the prefix, head on its run's tip`, finBlock && hb && hb.data.root === bTip.root,
-          { finalized: fb && fb.data.finalized, head: hb && { slot: hb.data.header.message.slot, root: hb.data.root }, tip: { slot: bTip.slot, root: bTip.root } });
-        const latest = (await rpc(n.rpc, 'eth_getBlockByNumber', ['latest', false])).result;
-        const aBlock = (await rpc(n.rpc, 'eth_getBlockByHash', [firstA.el_block_hash, false]));
-        const peers = await rpc(n.rpc, 'net_peerCount', []);
-        depth[n.name] = latest ? parseInt(latest.number, 16) - split.last_common_el_block_number : null;
-        check(`pre4 ${n.name} EL at its run's tip, without the first run's blocks, peerless`,
-          latest && latest.hash === bTip.el_block_hash && aBlock.result === null && !aBlock.error && peers.result === '0x0',
-          { latest: latest && { number: latest.number, hash: latest.hash }, tip_el: bTip.el_block_hash, first_run_block: aBlock, net_peerCount: peers });
-      }
+      const aAfter = ma.blocks.filter(b => b.slot >= S);
+      const firstA = aAfter[0];
+      // Up to 64 first-run blocks after the split, evenly spread: none may be on a second-run EL.
+      const aSample = aAfter.filter((_, i) => i % Math.max(1, Math.floor(aAfter.length / 64)) === 0).slice(0, 64);
+      const bProposals = new Map();
+      for (const b of mb.blocks.filter(b => b.slot >= S)) bProposals.set(b.proposer_index, b.slot);
 
-      // The first run's canonical chain from the second run's finalized slot to the reference node's head: every block
-      // and its payload envelope, by the root the node itself serves at each slot.
+      // The second run's watermark: every second-run proposer's last block, and attestations up to the tip epoch.
+      const watermarkGate = async () => {
+        const interchange = await tryGet(`${env.WORKER_B}/v1/interchange?through_slot=tip`);
+        if (!interchange) return { ok: false, detail: 'no interchange from the second run\'s worker' };
+        const byKey = new Map(interchange.data.map(d => [d.pubkey.toLowerCase(), d]));
+        const indices = [...bProposals.keys()];
+        const pubkeys = new Map();
+        for (let i = 0; i < indices.length; i += 50) {
+          const doc = await tryGet(`${aNode.beacon}/eth/v1/beacon/states/head/validators?id=${indices.slice(i, i + 50).join(',')}`);
+          for (const v of (doc && doc.data) || []) pubkeys.set(Number(v.index), v.validator.pubkey.toLowerCase());
+        }
+        const tipEpoch = Math.floor(bTip.slot / spe);
+        const uncovered = [];
+        for (const [index, slot] of bProposals) {
+          const entry = byKey.get(pubkeys.get(index));
+          const blockSlot = entry ? Math.max(-1, ...entry.signed_blocks.map(b => Number(b.slot))) : -1;
+          const target = entry ? Math.max(-1, ...entry.signed_attestations.map(a => Number(a.target_epoch))) : -1;
+          if (blockSlot < slot || target < tipEpoch - 1) uncovered.push({ index, last_proposal: slot, watermark_block: blockSlot, watermark_target: target });
+        }
+        return { ok: bProposals.size > 0 && uncovered.length === 0, detail: { proposers: bProposals.size, tip_epoch: tipEpoch, uncovered: uncovered.slice(0, 10) } };
+      };
+
+      const evaluate = async () => {
+        const gates = [];
+        const check = (gate, ok, detail) => gates.push({ gate, ok: !!ok, detail });
+        const prefix = (m) => m.blocks.filter(b => b.slot < S).map(b => `${b.slot}:${b.root}:${b.el_block_hash}`);
+        const pa = prefix(ma), pb = prefix(mb);
+        check('pre1 prefixes match', pa.length > 0 && pa.join() === pb.join() && sa.split.last_common_root === split.last_common_root,
+          { prefix_blocks: pa.length, last_common_slot: split.last_common_slot, last_common_el: split.last_common_el_block_number });
+        const fa = await tryGet(`${aNode.beacon}/eth/v1/beacon/states/head/finality_checkpoints`);
+        const aFinalized = fa ? Number(fa.data.finalized.epoch) : -1;
+        check('pre2 first run finalized past the split', aFinalized * spe >= S + 2 * spe, { node: aNode.name, finalized_epoch: aFinalized, split_slot: S });
+        let finSlot = Infinity;
+        const depth = {};
+        for (const n of env.B_NODES) {
+          const [hb, fb] = await Promise.all([tryGet(`${n.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/beacon/states/head/finality_checkpoints`)]);
+          const finBlock = fb && prefixRoots.get(fb.data.finalized.root);
+          finSlot = Math.min(finSlot, finBlock ? finBlock.slot : 0);
+          check(`pre3 ${n.name} finalized in the prefix, head on its run's tip`, finBlock && hb && hb.data.root === bTip.root,
+            { finalized: fb && fb.data.finalized, head: hb && { slot: hb.data.header.message.slot, root: hb.data.root }, tip: { slot: bTip.slot, root: bTip.root } });
+          const latest = (await rpc(n.rpc, 'eth_getBlockByNumber', ['latest', false])).result;
+          const finalized = await rpc(n.rpc, 'eth_getBlockByNumber', ['finalized', false]);
+          const found = await rpcBatch(n.rpc, aSample.map(b => ['eth_getBlockByHash', [b.el_block_hash, false]]));
+          const aBlocks = found ? found.filter(r => r.error || r.result !== null).map(r => ({ id: r.id, error: r.error })) : null;
+          const peers = await rpc(n.rpc, 'net_peerCount', []);
+          depth[n.name] = latest ? parseInt(latest.number, 16) - split.last_common_el_block_number : null;
+          check(`pre4 ${n.name} EL at its run's tip, without the first run's blocks, peerless`,
+            latest && latest.hash === bTip.el_block_hash && aBlocks !== null && aBlocks.length === 0 && peers.result === '0x0',
+            { latest: latest && { number: latest.number, hash: latest.hash }, tip_el: bTip.el_block_hash, first_run_blocks_checked: aSample.length, first_run_blocks_found: aBlocks && aBlocks.slice(0, 5), net_peerCount: peers });
+          // An EL with no finalized block yet answers null or an error; either way nothing past the prefix is final.
+          const finalizedNumber = finalized.result ? parseInt(finalized.result.number, 16) : null;
+          check(`pre5 ${n.name} EL finalized nothing past the last common block`,
+            finalizedNumber === null || finalizedNumber <= split.last_common_el_block_number,
+            { finalized: finalizedNumber, error: finalized.error, last_common_el: split.last_common_el_block_number });
+        }
+        const aProposers = new Set(aAfter.map(b => b.proposer_index));
+        const overlap = [...bProposals.keys()].filter(i => aProposers.has(i));
+        check('pre6 no validator proposed on both runs', overlap.length === 0, { overlap: overlap.slice(0, 10) });
+        const watermark = await watermarkGate();
+        check('pre7 the second run\'s watermark covers what its validators signed', watermark.ok, watermark.detail);
+        return { gates, finSlot, depth };
+      };
+
+      const deadline = Date.now() + Number(env.RETRY_S) * 1000;
+      let result;
+      for (;;) {
+        result = await evaluate();
+        const failed = result.gates.filter(g => !g.ok);
+        if (failed.length === 0 || Date.now() > deadline) break;
+        console.log(`retrying, failing: ${failed.map(g => g.gate).join('; ')}`);
+        await sleep(10000);
+      }
+      const { gates, depth } = result;
+      const finSlot = result.finSlot === Infinity ? 0 : result.finSlot;
+
+      // Every first-run manifest block from the second run's finalized slot to the reference node's head, by slot,
+      // and the envelope of each block that has one. 404 (missing) is told apart from errors; 16 requests at once.
       const ha = await get(`${aNode.beacon}/eth/v1/beacon/headers/head`);
-      const missing = [];
-      let checked = 0, sawFirstA = false;
-      for (let slot = finSlot === Infinity ? 0 : finSlot; slot <= Number(ha.data.header.message.slot); slot++) {
-        const r = await tryGet(`${aNode.beacon}/eth/v1/beacon/blocks/${slot}/root`);
-        if (!r) continue;
-        checked++;
-        if (r.data.root === firstA.root) sawFirstA = true;
-        const e = await fetch(`${aNode.beacon}/eth/v1/beacon/execution_payload_envelopes/${r.data.root}`, { headers: { accept: 'application/json' } });
-        if (!e.ok) missing.push([slot, e.status]);
-      }
-      check('pre5 a first-run node serves blocks and envelopes from the second run\'s finalized slot', checked > 0 && sawFirstA && missing.length === 0,
-        { from_slot: finSlot, checked, missing: missing.slice(0, 10) });
+      const aHead = Number(ha.data.header.message.slot);
+      const todo = ma.blocks.filter(b => b.slot >= finSlot && b.slot <= aHead);
+      const missing = [], wrong = [], errors = [], missingEnvelopes = [];
+      const one = async (b) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const r = await fetchJson(`${aNode.beacon}/eth/v1/beacon/blocks/${b.slot}/root`);
+            if (r.status === 404) { missing.push(b.slot); return; }
+            if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+            if (r.body.data.root !== b.root) { wrong.push({ slot: b.slot, root: r.body.data.root }); return; }
+            if (b.envelope_ssz_bytes !== null && b.envelope_ssz_bytes !== undefined) {
+              const e = await fetchJson(`${aNode.beacon}/eth/v1/beacon/execution_payload_envelopes/${b.root}`);
+              if (e.status === 404) { missingEnvelopes.push(b.slot); return; }
+              if (e.status !== 200) throw new Error(`envelope HTTP ${e.status}`);
+            }
+            return;
+          } catch (e) {
+            if (attempt === 2) errors.push({ slot: b.slot, error: String(e) });
+            else await sleep(1000);
+          }
+        }
+      };
+      let next = 0;
+      await Promise.all(Array.from({ length: 16 }, async () => { while (next < todo.length) await one(todo[next++]); }));
+      gates.push({ gate: 'pre8 a first-run node serves every block and envelope from the second run\'s finalized slot',
+        ok: todo.length > 0 && todo.some(b => b.root === firstA.root) && missing.length + wrong.length + errors.length + missingEnvelopes.length === 0,
+        detail: { from_slot: finSlot, to_slot: aHead, blocks: todo.length, missing: missing.slice(0, 10), wrong_root: wrong.slice(0, 10), missing_envelopes: missingEnvelopes.slice(0, 10), errors: errors.slice(0, 10) } });
 
-      const aProposers = new Set(ma.blocks.filter(b => b.slot >= S).map(b => b.proposer_index));
-      const overlap = [...new Set(mb.blocks.filter(b => b.slot >= S).map(b => b.proposer_index))].filter(i => aProposers.has(i));
-      check('pre6 no validator proposed on both runs', overlap.length === 0, { overlap: overlap.slice(0, 10) });
-
+      for (const g of gates) console.log(`${g.ok ? 'PASS' : 'FAIL'} ${g.gate}: ${JSON.stringify(g.detail)}`);
       setOutputJSON('lastCommonEl', { number: split.last_common_el_block_number, hash: split.last_common_el_block_hash });
       setOutputJSON('firstA', { slot: firstA.slot, root: firstA.root, el_number: firstA.el_block_number, el_hash: firstA.el_block_hash });
       setOutputJSON('depth', depth);
@@ -160,12 +240,26 @@ tasks:
       B_NODES: bNodes
     script: |
       const get = async (url) => { const r = await fetch(url, { headers: { accept: 'application/json' } }); if (!r.ok) throw new Error(`GET ${url}: ${r.status}`); return r.json(); };
-      const state = await get(`${env.DISRUPTOOR}/v1/state`);
-      const partitions = (state.partitions || []).filter(p => p.name !== env.PARTITION);
-      if (partitions.length === (state.partitions || []).length) throw new Error(`disruptoor has no partition ${env.PARTITION}`);
-      const put = await fetch(`${env.DISRUPTOOR}/v1/state`, { method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...state, partitions }) });
-      if (!put.ok) throw new Error(`PUT state: ${put.status} ${await put.text()}`);
+      // Removes only this playbook's partition: read the state with its ETag, drop the partition, and write it back
+      // only if nobody changed it meanwhile (412), retrying.
+      let removed = false;
+      for (let attempt = 0; ; attempt++) {
+        const r = await fetch(`${env.DISRUPTOOR}/v1/state`, { headers: { accept: 'application/json' } });
+        if (!r.ok) throw new Error(`GET state: ${r.status}`);
+        const etag = r.headers.get('etag');
+        const state = await r.json();
+        const partitions = (state.partitions || []).filter(p => p.name !== env.PARTITION);
+        if (partitions.length === (state.partitions || []).length) {
+          if (attempt === 0) throw new Error(`disruptoor has no partition ${env.PARTITION}`);
+          removed = true;
+          break;
+        }
+        const put = await fetch(`${env.DISRUPTOOR}/v1/state`, { method: 'PUT', headers: { 'content-type': 'application/json', ...(etag ? { 'if-match': etag } : {}) },
+          body: JSON.stringify({ ...state, partitions }) });
+        if (put.ok) { removed = true; break; }
+        if (put.status !== 412 || attempt >= 10) throw new Error(`PUT state: ${put.status} ${await put.text()}`);
+        await new Promise(r => setTimeout(r, 500));
+      }
       const healAt = Date.now() / 1000;
       console.log(`removed partition ${env.PARTITION} at ${new Date().toISOString()}`);
       setOutputJSON('healAt', healAt);
@@ -203,7 +297,7 @@ tasks:
       DEPTH: tasks.pre.outputs.depth
       PEER_AFTER_LOCAL_REORG: peerAfterLocalReorg
     script: |
-      const tryGet = async (url) => { try { const r = await fetch(url, { headers: { accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
+      const tryGet = async (url) => { try { const r = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30000) }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
       const rpc = async (url, method, params, timeoutMs = 30000) => {
         try {
           const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
@@ -213,26 +307,36 @@ tasks:
       };
       const block = async (url, tag) => (await rpc(url, 'eth_getBlockByNumber', [typeof tag === 'number' ? '0x' + tag.toString(16) : tag, false])).result;
       const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      if (!env.FIRST_A || !env.FIRST_A.el_hash || env.FIRST_A.el_number === undefined || !env.LAST_COMMON_EL) {
+        throw new Error(`missing pre-heal outputs: firstA=${JSON.stringify(env.FIRST_A)} lastCommonEl=${JSON.stringify(env.LAST_COMMON_EL)}`);
+      }
       const aNode = env.A_NODES[0];
-      const firstNumber = env.LAST_COMMON_EL.number + 1;
-      const firstA = await block(aNode.rpc, firstNumber);
+      const firstNumber = env.FIRST_A.el_number;
+      const firstHash = env.FIRST_A.el_hash;
       const now = () => Date.now() / 1000 - env.HEAL_AT;
+      const deadline = Date.now() + env.FOLLOW_TIMEOUT_MIN * 60000;
       const peerAfterLocalReorg = String(env.PEER_AFTER_LOCAL_REORG) !== 'false';
       const aEnodes = [];
       for (const a of env.A_NODES) {
         const info = await rpc(a.rpc, 'admin_nodeInfo', []);
         if (info.result && info.result.enode) aEnodes.push(info.result.enode);
       }
-      const deadline = Date.now() + env.FOLLOW_TIMEOUT_MIN * 60000;
-      const state = Object.fromEntries(env.B_NODES.map(n => [n.name, { depth: env.DEPTH[n.name] }]));
+      const state = Object.fromEntries(env.B_NODES.map(n => [n.name, { depth: env.DEPTH ? env.DEPTH[n.name] : null }]));
       let pending = [...env.B_NODES];
       while (pending.length && Date.now() < deadline) {
-        const ha = await tryGet(`${aNode.beacon}/eth/v1/beacon/headers/head`);
         for (const n of [...pending]) {
           const s = state[n.name];
+          // Until its local reorg is done the EL must stay peerless; any peer seen before then is latched.
+          if (s.local_reorg_s === undefined) {
+            const peers = await rpc(n.rpc, 'net_peerCount', []);
+            if (peers.result !== undefined && peers.result !== '0x0' && s.peers_before_local_reorg === undefined) {
+              s.peers_before_local_reorg = { at_s: now(), net_peerCount: peers.result };
+              console.log(`${n.name}: EL has peers before its local reorg: ${peers.result}`);
+            }
+          }
           if (s.switch_s === undefined) {
             const b = await block(n.rpc, firstNumber);
-            if (b && b.hash === firstA.hash) { s.switch_s = now(); console.log(`${n.name}: EL has the first run's block ${firstNumber} after ${s.switch_s.toFixed(1)}s`); }
+            if (b && b.hash === firstHash) { s.switch_s = now(); console.log(`${n.name}: EL has the first run's block ${firstNumber} after ${s.switch_s.toFixed(1)}s`); }
           }
           // The local reorg is done once the EL's own head is a first-run block past the split; only then may it have
           // devp2p peers, so the reorg itself is measured peerless and an EL that never gets there stays peerless.
@@ -257,9 +361,10 @@ tasks:
               }
             }
           }
-          const [hb, sy, fb] = await Promise.all([tryGet(`${n.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/node/syncing`), tryGet(`${n.beacon}/eth/v1/beacon/states/head/finality_checkpoints`)]);
+          const [ha, hb, sy, fb] = await Promise.all([tryGet(`${aNode.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/beacon/headers/head`), tryGet(`${n.beacon}/eth/v1/node/syncing`), tryGet(`${n.beacon}/eth/v1/beacon/states/head/finality_checkpoints`)]);
           s.last = { t: now(), head: hb && hb.data.header.message.slot, optimistic: sy && sy.data.is_optimistic, syncing: sy && sy.data.is_syncing, finalized: fb && fb.data.finalized.epoch };
-          if (s.switch_s !== undefined && ha && hb && hb.data.root === ha.data.root && sy && !sy.data.is_optimistic && !sy.data.is_syncing) {
+          // A missing field is not a pass: both must be reported, and false.
+          if (s.switch_s !== undefined && ha && hb && hb.data.root === ha.data.root && sy && sy.data.is_optimistic === false && sy.data.is_syncing === false) {
             s.follow_s = now();
             console.log(`${n.name}: beacon node follows the first run, not optimistic, after ${s.follow_s.toFixed(1)}s`);
             pending = pending.filter(p => p !== n);
@@ -270,7 +375,7 @@ tasks:
       const gates = [];
       const check = (gate, ok, detail) => { gates.push({ gate, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${gate}: ${JSON.stringify(detail)}`); };
       const aLatest = await block(aNode.rpc, 'latest');
-      const heights = [firstNumber, Math.floor((firstNumber + parseInt(aLatest.number, 16)) / 2)];
+      const heights = aLatest ? [firstNumber, Math.floor((firstNumber + parseInt(aLatest.number, 16)) / 2)] : [firstNumber];
       for (const n of env.B_NODES) {
         const s = state[n.name];
         check(`post1 ${n.name} EL's block ${firstNumber} is the first run's`, s.switch_s !== undefined, { switch_s: s.switch_s, depth: s.depth });
@@ -287,10 +392,9 @@ tasks:
           converged = !!(a && b && a.hash === b.hash);
           if (!converged) await sleep(1500);
         }
-        const peers = await rpc(n.rpc, 'net_peerCount', []);
-        const peerless = s.peers_at_local_reorg === undefined ? peers.result === '0x0' : s.peers_at_local_reorg === '0x0';
+        const peerless = s.peers_before_local_reorg === undefined && (s.local_reorg_s === undefined || s.peers_at_local_reorg === '0x0');
         check(`post4 ${n.name} EL head converges on the first run's, peerless until its local reorg`, converged && peerless,
-          { a_head: a && a.number, b_head: b && b.number, local_reorg_s: s.local_reorg_s, peers_at_local_reorg: s.peers_at_local_reorg, peered_s: s.peered_s, net_peerCount: peers });
+          { a_head: a && a.number, b_head: b && b.number, local_reorg_s: s.local_reorg_s, peers_at_local_reorg: s.peers_at_local_reorg, peers_before_local_reorg: s.peers_before_local_reorg, peered_s: s.peered_s });
         s.converged = converged;
       }
       setOutputJSON('nodes', state);
@@ -302,7 +406,7 @@ tasks:
 
 - name: run_javascript
   id: release
-  title: "Release: the second run's validators attest and propose on the first run"
+  title: "Release: the second run's validators participate and propose on the first run, unslashed"
   timeout: 2h
   config:
     envVars:
@@ -312,23 +416,32 @@ tasks:
       SPE: tasks.pre.outputs.slotsPerEpoch
     script: |
       const get = async (url) => { const r = await fetch(url, { headers: { accept: 'application/json' } }); if (!r.ok) throw new Error(`GET ${url}: ${r.status}`); return r.json(); };
-      const indices = (ranges) => ranges.split(',').filter(Boolean).flatMap(r => { const [a, b] = r.split('-').map(Number); return Array.from({ length: (b ?? a) - a + 1 }, (_, i) => a + i); });
+      const tryGet = async (url) => { try { return await get(url); } catch (e) { return null; } };
+      const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      const indices = (ranges) => (ranges || '').split(',').filter(Boolean).flatMap(r => { const [a, b] = r.split('-').map(Number); return Array.from({ length: (b ?? a) - a + 1 }, (_, i) => a + i); });
       const aNode = env.A_NODES[0];
       const spe = Number(env.SPE);
       const genesis = Number((await get(`${aNode.beacon}/eth/v1/beacon/genesis`)).data.genesis_time);
-      const secondsPerSlot = Number((await get(`${aNode.beacon}/eth/v1/config/spec`)).data.SECONDS_PER_SLOT);
-      const wallSlot = () => Math.floor((Date.now() / 1000 - genesis) / secondsPerSlot);
-      const start = Math.floor(wallSlot() / spe) + 1;
+      const spec = (await get(`${aNode.beacon}/eth/v1/config/spec`)).data;
+      const slotMs = spec.SLOT_DURATION_MS !== undefined ? Number(spec.SLOT_DURATION_MS) : Number(spec.SECONDS_PER_SLOT) * 1000;
+      const wallSlot = () => Math.floor((Date.now() - genesis * 1000) / slotMs);
+      // The validator clients start once their beacon node follows; give them a full epoch before counting.
+      const start = Math.floor(wallSlot() / spe) + 2;
       const end = start + Number(env.RELEASE_EPOCHS);
-      console.log(`checking epochs ${start}..${end - 1}`);
+      const nodes = env.B_NODES.filter(n => indices(n.validators).length > 0);
+      const all = new Set(nodes.flatMap(n => indices(n.validators)));
+      console.log(`checking epochs ${start}..${end - 1} for ${nodes.length} nodes with validators`);
       const gates = [];
       const check = (gate, ok, detail) => { gates.push({ gate, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${gate}: ${JSON.stringify(detail)}`); };
-      const all = new Set(env.B_NODES.flatMap(n => indices(n.validators)));
-      const counts = Object.fromEntries(env.B_NODES.map(n => [n.name, { live: 0, total: 0 }]));
-      // Beacon nodes answer liveness only for the current and previous epoch, so each epoch is queried right after it ends.
+      const counts = Object.fromEntries(nodes.map(n => [n.name, { live: 0, total: 0 }]));
+      const duties = [];
       for (let e = start; e < end; e++) {
-        while (wallSlot() < (e + 1) * spe + 2) await new Promise(r => setTimeout(r, 3000));
-        for (const n of env.B_NODES) {
+        while (wallSlot() < e * spe) await sleep(3000);
+        const d = await get(`${aNode.beacon}/eth/v1/validator/duties/proposer/${e}`);
+        duties.push(...d.data.filter(x => all.has(Number(x.validator_index))).map(x => ({ slot: Number(x.slot), index: Number(x.validator_index) })));
+        // Beacon nodes answer liveness only for the current and previous epoch, so each epoch is queried right after it ends.
+        while (wallSlot() < (e + 1) * spe + 2) await sleep(3000);
+        for (const n of nodes) {
           const own = indices(n.validators).map(String);
           const r = await fetch(`${aNode.beacon}/eth/v1/validator/liveness/${e}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(own) });
           if (!r.ok) throw new Error(`liveness ${e}: ${r.status} ${await r.text()}`);
@@ -336,15 +449,24 @@ tasks:
           counts[n.name].live += (await r.json()).data.filter(v => v.is_live).length;
         }
       }
-      for (const n of env.B_NODES) {
+      for (const n of nodes) {
         const { live, total } = counts[n.name];
-        check(`release1 ${n.name}'s validators attest on the first run`, total > 0 && live >= 0.9 * total, { live, total, epochs: [start, end - 1] });
+        check(`release1 ${n.name}'s validators participate on the first run (liveness)`, total > 0 && live >= 0.9 * total, { live, total, epochs: [start, end - 1] });
       }
-      let proposed = 0;
-      for (let slot = start * env.SPE; slot < end * env.SPE; slot++) {
-        try { const b = await get(`${aNode.beacon}/eth/v1/beacon/headers/${slot}`); if (all.has(Number(b.data.header.message.proposer_index))) proposed++; } catch (e) {}
+      const proposed = [], missed = [];
+      for (const duty of duties) {
+        const h = await tryGet(`${aNode.beacon}/eth/v1/beacon/headers/${duty.slot}`);
+        (h && Number(h.data.header.message.proposer_index) === duty.index ? proposed : missed).push(duty);
       }
-      check('release2 the second run\'s validators propose on the first run', proposed > 0, { blocks: proposed, epochs: [start, end - 1] });
+      check('release2 the second run\'s validators propose in their assigned slots', duties.length === 0 || proposed.length >= 0.9 * duties.length,
+        { assigned: duties.length, proposed: proposed.length, missed: missed.slice(0, 10), epochs: [start, end - 1] });
+      const ids = [...all];
+      const slashed = [];
+      for (let i = 0; i < ids.length; i += 50) {
+        const doc = await get(`${aNode.beacon}/eth/v1/beacon/states/head/validators?id=${ids.slice(i, i + 50).join(',')}`);
+        for (const v of doc.data) if (v.validator.slashed !== false) slashed.push(Number(v.index));
+      }
+      check('release3 no second-run validator is slashed', slashed.length === 0, { checked: ids.length, slashed: slashed.slice(0, 10) });
       setOutputJSON('gates', gates);
       appendTestResult(`## Release\n\n${gates.map(g => `- ${g.ok ? 'PASS' : 'FAIL'} ${g.gate}`).join('\n')}\n`);
 
@@ -361,3 +483,27 @@ tasks:
       const failed = [...(env.POST || []), ...(env.RELEASE || [])].filter(g => !g.ok);
       for (const g of failed) console.log(`FAIL ${g.gate}`);
       if (failed.length) process.exit(1);
+
+# Whatever happened, the runs partition goes, and only it: a failed pre-heal gate must not leave the runs split.
+cleanupTasks:
+- name: run_javascript
+  title: "Remove the runs partition"
+  timeout: 5m
+  config:
+    envVars:
+      DISRUPTOOR: disruptoorApiUrl
+      PARTITION: partitionName
+    script: |
+      for (let attempt = 0; ; attempt++) {
+        const r = await fetch(`${env.DISRUPTOOR}/v1/state`, { headers: { accept: 'application/json' } });
+        if (!r.ok) throw new Error(`GET state: ${r.status}`);
+        const etag = r.headers.get('etag');
+        const state = await r.json();
+        const partitions = (state.partitions || []).filter(p => p.name !== env.PARTITION);
+        if (partitions.length === (state.partitions || []).length) { console.log(`no partition ${env.PARTITION} left`); return; }
+        const put = await fetch(`${env.DISRUPTOOR}/v1/state`, { method: 'PUT', headers: { 'content-type': 'application/json', ...(etag ? { 'if-match': etag } : {}) },
+          body: JSON.stringify({ ...state, partitions }) });
+        if (put.ok) { console.log(`removed partition ${env.PARTITION}`); return; }
+        if (put.status !== 412 || attempt >= 10) throw new Error(`PUT state: ${put.status} ${await put.text()}`);
+        await new Promise(r => setTimeout(r, 500));
+      }
