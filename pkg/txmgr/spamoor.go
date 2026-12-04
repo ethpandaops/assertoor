@@ -5,14 +5,17 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/spamoor/spamoor"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/holiman/uint256"
 	"github.com/sirupsen/logrus"
 )
@@ -145,12 +148,60 @@ func (s *Spamoor) forwardBlocks(ctx context.Context, blockSubscription *executio
 				Clients: spamoorClients,
 				Block: &spamoor.BlockWithHash{
 					Hash:  block.Hash,
-					Block: block.AwaitBlock(ctx, 10*time.Second),
+					Block: convertBlock(block.Hash, block.AwaitBlock(ctx, 10*time.Second)),
 				},
 			}:
 			}
 		}
 	}
+}
+
+// convertBlock converts a go-ethereum block into the block representation used by
+// spamoor. It returns nil if the block is not available or contains a transaction
+// that cannot be converted, in which case spamoor loads the block body on its own.
+func convertBlock(hash common.Hash, block *types.Block) *txtypes.Block {
+	if block == nil {
+		return nil
+	}
+
+	header := block.Header()
+	txs := block.Transactions()
+
+	res := &txtypes.Block{
+		Header: txtypes.Header{
+			Hash:       hash,
+			ParentHash: header.ParentHash,
+			Number:     block.NumberU64(),
+			Timestamp:  header.Time,
+			GasLimit:   header.GasLimit,
+			GasUsed:    header.GasUsed,
+			BaseFee:    new(big.Int),
+		},
+		Transactions: make([]*txtypes.Transaction, 0, len(txs)),
+	}
+
+	if header.BaseFee != nil {
+		res.BaseFee.Set(header.BaseFee)
+	}
+
+	if header.BlobGasUsed != nil {
+		res.BlobGasUsed = *header.BlobGasUsed
+	}
+
+	if header.ExcessBlobGas != nil {
+		res.ExcessBlobGas = *header.ExcessBlobGas
+	}
+
+	for _, tx := range txs {
+		converted, err := txtypes.FromGethTx(tx)
+		if err != nil {
+			return nil
+		}
+
+		res.Transactions = append(res.Transactions, converted)
+	}
+
+	return res
 }
 
 func (s *Spamoor) GetClientPool() *spamoor.ClientPool {
