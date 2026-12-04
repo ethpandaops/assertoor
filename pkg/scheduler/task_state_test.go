@@ -24,6 +24,7 @@ func TestTaskStateStatusNoRace(_ *testing.T) {
 
 	// writer: task result transitions
 	wg.Add(1)
+
 	go func() {
 		defer wg.Done()
 
@@ -40,6 +41,7 @@ func TestTaskStateStatusNoRace(_ *testing.T) {
 
 	// writer: progress updates
 	wg.Add(1)
+
 	go func() {
 		defer wg.Done()
 
