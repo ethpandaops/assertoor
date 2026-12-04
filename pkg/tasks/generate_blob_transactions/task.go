@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/txmgr"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/holiman/uint256"
 	"github.com/sirupsen/logrus"
 )
@@ -165,7 +165,7 @@ func (t *Task) Execute(ctx context.Context) error {
 			}
 		}
 
-		handedOff, err := t.generateTransaction(ctx, txIndex, func(tx *ethtypes.Transaction, receipt *ethtypes.Receipt, err error) {
+		handedOff, err := t.generateTransaction(ctx, txIndex, func(tx *txtypes.Transaction, receipt *txtypes.Receipt, err error) {
 			if pendingChan != nil {
 				<-pendingChan
 			}
@@ -422,7 +422,7 @@ func (t *Task) generateTransaction(ctx context.Context, transactionIdx uint64, c
 	if useBlobV1 {
 		convertedToV1 := false
 
-		sendOpts.OnEncode = func(tx *ethtypes.Transaction) ([]byte, error) {
+		sendOpts.OnEncode = func(tx *txtypes.Transaction) ([]byte, error) {
 			if !convertedToV1 {
 				if convErr := tx.BlobTxSidecar().ToV1(); convErr != nil {
 					return nil, fmt.Errorf("cannot convert blob sidecar to v1: %w", convErr)
