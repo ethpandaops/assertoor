@@ -12,7 +12,7 @@ import (
 // web/watcher readers (GetTaskStatus) and the writers (setTaskResult, SetProgress)
 // on a single task state. All of them must go through resultMutex, otherwise the
 // shared result/progress fields race (run with -race).
-func TestTaskStateStatusNoRace(t *testing.T) {
+func TestTaskStateStatusNoRace(_ *testing.T) {
 	state := &taskState{
 		index:          1,
 		taskStatusVars: vars.NewVariables(nil),

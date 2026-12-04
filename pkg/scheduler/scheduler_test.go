@@ -164,7 +164,7 @@ func TestRunTasksNoAbortRunsNormally(t *testing.T) {
 
 // TestCancelCtxFieldsNoRace exercises RunTasks, CancelTasks, and
 // GetTestRunCtx concurrently under -race to guard the field-level locking.
-func TestCancelCtxFieldsNoRace(t *testing.T) {
+func TestCancelCtxFieldsNoRace(_ *testing.T) {
 	ts := newTestScheduler()
 	addBlockingRootTask(ts)
 

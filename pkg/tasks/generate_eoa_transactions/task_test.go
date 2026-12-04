@@ -1,8 +1,6 @@
 package generateeoatransactions
 
 import (
-	"sync"
-	"sync/atomic"
 	"testing"
 )
 
@@ -26,35 +24,9 @@ func TestAwaitReceiptsRequired(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := awaitReceiptsRequired(tc.cfg); got != tc.want {
+			if got := awaitReceiptsRequired(&tc.cfg); got != tc.want {
 				t.Fatalf("awaitReceiptsRequired(%+v) = %v, want %v", tc.cfg, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestReceiptCountersAreConcurrencySafe reproduces the receipt callbacks, which run in
-// their own goroutines, incrementing the shared counters. The counters must be atomic
-// so no increments are lost (and so this does not race under -race).
-func TestReceiptCountersAreConcurrencySafe(t *testing.T) {
-	const n = 500
-
-	var revertCount atomic.Int64
-
-	var wg sync.WaitGroup
-
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-			revertCount.Add(1)
-		}()
-	}
-
-	wg.Wait()
-
-	if got := revertCount.Load(); got != n {
-		t.Fatalf("lost updates: revertCount = %d, want %d", got, n)
 	}
 }

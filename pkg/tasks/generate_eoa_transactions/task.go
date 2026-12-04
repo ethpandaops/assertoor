@@ -247,7 +247,7 @@ func (t *Task) Execute(ctx context.Context) error {
 	// wait for the receipt callbacks whenever the result depends on their counts,
 	// otherwise the verdict below would read zeroed counters before the receipts
 	// arrive and report success even if every transaction reverted.
-	if awaitReceiptsRequired(t.config) {
+	if awaitReceiptsRequired(&t.config) {
 		pendingWaitGroup.Wait()
 	}
 
@@ -276,7 +276,7 @@ func (t *Task) Execute(ctx context.Context) error {
 // receipt callbacks before evaluating its result. failOnReject and failOnSuccess
 // derive the result from the receipt counts, so they require the wait even when
 // awaitReceipt is not set on its own.
-func awaitReceiptsRequired(cfg Config) bool {
+func awaitReceiptsRequired(cfg *Config) bool {
 	return cfg.AwaitReceipt || cfg.FailOnReject || cfg.FailOnSuccess
 }
 
