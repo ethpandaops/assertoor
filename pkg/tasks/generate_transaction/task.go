@@ -19,6 +19,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/vars"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/holiman/uint256"
 	"github.com/sirupsen/logrus"
 )
@@ -199,7 +200,7 @@ func (t *Task) Execute(ctx context.Context) error {
 		t.logger.Warnf("Failed setting `transaction` output: %v", err2)
 	}
 
-	txBytes, err := tx.MarshalBinary()
+	txBytes, err := tx.MarshalNetwork()
 	if err != nil {
 		t.logger.Warnf("Failed setting `transactionHex` output: %v", err)
 	} else {
@@ -214,12 +215,12 @@ func (t *Task) Execute(ctx context.Context) error {
 	}
 
 	// For blob transactions after Fulu, use v1 sidecars (cell proofs).
-	var blobV1OnEncode func(tx *ethtypes.Transaction) ([]byte, error)
+	var blobV1OnEncode func(tx *txtypes.Transaction) ([]byte, error)
 
 	if t.config.BlobTxType && t.isFuluActive() {
 		convertedToV1 := false
 
-		blobV1OnEncode = func(tx *ethtypes.Transaction) ([]byte, error) {
+		blobV1OnEncode = func(tx *txtypes.Transaction) ([]byte, error) {
 			if !convertedToV1 {
 				if convErr := tx.BlobTxSidecar().ToV1(); convErr != nil {
 					return nil, fmt.Errorf(
@@ -264,7 +265,7 @@ func (t *Task) Execute(ctx context.Context) error {
 	t.ctx.Outputs.SetVar("transactionHash", tx.Hash().Hex())
 
 	if t.config.AwaitReceipt {
-		var receipt *ethtypes.Receipt
+		var receipt *txtypes.Receipt
 
 		receipt, err = t.ctx.Scheduler.GetServices().WalletManager().GetTxPool().AwaitTransaction(ctx, t.wallet, tx)
 		if err != nil {
@@ -292,7 +293,8 @@ func (t *Task) Execute(ctx context.Context) error {
 
 		t.ctx.Outputs.SetVar("contractAddress", receipt.ContractAddress.Hex())
 
-		receiptData, generalizeErr := vars.GeneralizeData(receipt)
+		// Serialize through the go-ethereum receipt to keep the output format stable.
+		receiptData, generalizeErr := vars.GeneralizeData(receipt.ToGethReceipt())
 		if generalizeErr == nil {
 			t.ctx.Outputs.SetVar("receipt", receiptData)
 
@@ -394,7 +396,7 @@ func (t *Task) isFuluActive() bool {
 }
 
 //nolint:gocyclo // transaction generation has multiple branches for different tx types
-func (t *Task) generateTransaction() (*ethtypes.Transaction, error) {
+func (t *Task) generateTransaction() (*txtypes.Transaction, error) {
 	var toAddr *common.Address
 
 	if !t.config.ContractDeployment {
@@ -426,7 +428,7 @@ func (t *Task) generateTransaction() (*ethtypes.Transaction, error) {
 		txData = t.transactionData
 	}
 
-	var txObj *ethtypes.Transaction
+	var txObj *txtypes.Transaction
 
 	switch {
 	case t.config.LegacyTxType:
