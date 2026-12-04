@@ -15,7 +15,6 @@ import (
 	"time"
 
 	ethcommon "github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
@@ -23,6 +22,7 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	hbls "github.com/herumi/bls-eth-go-binary/bls"
 	"github.com/holiman/uint256"
 	"github.com/protolambda/zrnt/eth2/beacon/common"
@@ -189,7 +189,7 @@ func (t *Task) Execute(ctx context.Context) error {
 
 	depositTransactions := []string{}
 	builderPubkeys := []string{}
-	depositReceipts := map[string]*ethtypes.Receipt{}
+	depositReceipts := map[string]*txtypes.Receipt{}
 	depositReceiptsMtx := sync.Mutex{}
 
 	for {
@@ -206,7 +206,7 @@ func (t *Task) Execute(ctx context.Context) error {
 
 		pendingWg.Add(1)
 
-		pubkey, tx, err := t.generateBuilderDeposit(ctx, accountIdx, func(tx *ethtypes.Transaction, receipt *ethtypes.Receipt, err error) {
+		pubkey, tx, err := t.generateBuilderDeposit(ctx, accountIdx, func(tx *txtypes.Transaction, receipt *txtypes.Receipt, err error) {
 			if pendingChan != nil {
 				<-pendingChan
 			}
@@ -388,7 +388,7 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 	return nil
 }
 
-func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, onComplete spamoor.TxCompleteFn) (string, *ethtypes.Transaction, error) {
+func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, onComplete spamoor.TxCompleteFn) (string, *txtypes.Transaction, error) {
 	clientPool := t.ctx.Scheduler.GetServices().ClientPool()
 	builderSet := clientPool.GetConsensusPool().GetBuilderSet()
 

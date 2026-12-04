@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/txmgr"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/holiman/uint256"
 	"github.com/sirupsen/logrus"
 )
@@ -173,7 +173,7 @@ func (t *Task) Execute(ctx context.Context) error {
 
 		pendingWaitGroup.Add(1)
 
-		handedOff, err := t.generateTransaction(ctx, txIndex, func(tx *ethtypes.Transaction, receipt *ethtypes.Receipt, err error) {
+		handedOff, err := t.generateTransaction(ctx, txIndex, func(tx *txtypes.Transaction, receipt *txtypes.Receipt, err error) {
 			if pendingChan != nil {
 				<-pendingChan
 			}
@@ -330,7 +330,7 @@ func (t *Task) generateTransaction(ctx context.Context, transactionIdx uint64, c
 		}
 	}
 
-	var tx *ethtypes.Transaction
+	var tx *txtypes.Transaction
 
 	var err error
 
