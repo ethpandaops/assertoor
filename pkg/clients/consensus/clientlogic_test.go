@@ -58,7 +58,7 @@ func TestClientTracksHeadEvents(t *testing.T) {
 				return
 			}
 
-			if slices.Contains(requested, "execution_payload_available") {
+			if slices.Contains(requested, "execution_payload") {
 				close(payloadReady)
 				<-r.Context().Done()
 
