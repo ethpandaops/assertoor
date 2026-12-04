@@ -101,6 +101,8 @@ func (t *Task) LoadConfig() error {
 			return fmt.Errorf("failed initializing child task #%v : %w", i, err)
 		}
 
+		// index the child here, before any task watcher can read the map
+		t.taskIdxMap[task] = len(childTasks)
 		childTasks = append(childTasks, task)
 
 		childScopes.SetSubScope(fmt.Sprintf("%v", i), vars.NewScopeFilter(taskVars))
@@ -123,11 +125,6 @@ func (t *Task) Execute(ctx context.Context) error {
 	defer cancelFn()
 
 	t.taskCtx = taskCtx
-
-	// fill the index map before any child starts: the task watchers read it
-	for i := range t.tasks {
-		t.taskIdxMap[t.tasks[i]] = i
-	}
 
 	// start child tasks
 	for i := range t.tasks {
