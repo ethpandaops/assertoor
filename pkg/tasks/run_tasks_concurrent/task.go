@@ -124,11 +124,14 @@ func (t *Task) Execute(ctx context.Context) error {
 
 	t.taskCtx = taskCtx
 
+	// fill the index map before any child starts: the task watchers read it
+	for i := range t.tasks {
+		t.taskIdxMap[t.tasks[i]] = i
+	}
+
 	// start child tasks
 	for i := range t.tasks {
 		taskWaitGroup.Add(1)
-
-		t.taskIdxMap[t.tasks[i]] = i
 
 		go func(i int) {
 			defer taskWaitGroup.Done()
