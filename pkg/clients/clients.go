@@ -178,8 +178,7 @@ func (pool *ClientPool) notifyELBlockFromPayload(poolClient *PoolClient, block *
 
 	var payloadData *gloas.SignedExecutionPayloadEnvelope
 
-	switch payload.Version {
-	case spec.DataVersionGloas, spec.DataVersionHeze:
+	if payload.Version == spec.DataVersionGloas || payload.Version == spec.DataVersionHeze {
 		payloadData = payload.Gloas
 	}
 

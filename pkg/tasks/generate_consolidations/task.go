@@ -12,7 +12,6 @@ import (
 	"time"
 
 	ethcommon "github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
@@ -21,6 +20,7 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/holiman/uint256"
 	"github.com/sirupsen/logrus"
 	"github.com/tyler-smith/go-bip39"
@@ -149,7 +149,7 @@ func (t *Task) Execute(ctx context.Context) error {
 	t.ctx.ReportProgress(0, "Generating consolidations...")
 
 	consolidationTransactions := []string{}
-	consolidationReceipts := map[string]*ethtypes.Receipt{}
+	consolidationReceipts := map[string]*txtypes.Receipt{}
 	receiptsMapMutex := sync.Mutex{}
 
 	for {
@@ -166,7 +166,7 @@ func (t *Task) Execute(ctx context.Context) error {
 
 		pendingWg.Add(1)
 
-		tx, err := t.generateConsolidation(ctx, accountIdx, func(tx *ethtypes.Transaction, receipt *ethtypes.Receipt, err error) {
+		tx, err := t.generateConsolidation(ctx, accountIdx, func(tx *txtypes.Transaction, receipt *txtypes.Receipt, err error) {
 			if pendingChan != nil {
 				<-pendingChan
 			}
@@ -295,7 +295,7 @@ func (t *Task) Execute(ctx context.Context) error {
 	return nil
 }
 
-func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onComplete spamoor.TxCompleteFn) (*ethtypes.Transaction, error) {
+func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onComplete spamoor.TxCompleteFn) (*txtypes.Transaction, error) {
 	clientPool := t.ctx.Scheduler.GetServices().ClientPool()
 
 	var sourceValidator, targetValidator *v1.Validator

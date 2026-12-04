@@ -24,6 +24,7 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
+	"github.com/ethpandaops/spamoor/txtypes"
 	hbls "github.com/herumi/bls-eth-go-binary/bls"
 	"github.com/holiman/uint256"
 	"github.com/protolambda/zrnt/eth2/beacon/common"
@@ -104,7 +105,7 @@ type runState struct {
 	depositsThisSlot int
 	pubkeys          []string
 	txHashes         []string
-	receipts         map[string]*ethtypes.Receipt
+	receipts         map[string]*txtypes.Receipt
 	receiptsMtx      sync.Mutex
 	pendingWg        sync.WaitGroup
 	pendingChan      chan struct{}
@@ -265,7 +266,7 @@ func (t *Task) newRunState() *runState {
 	state := &runState{
 		pubkeys:  []string{},
 		txHashes: []string{},
-		receipts: map[string]*ethtypes.Receipt{},
+		receipts: map[string]*txtypes.Receipt{},
 	}
 
 	if t.config.LimitTotal > 0 {
@@ -392,7 +393,7 @@ func (t *Task) reportLoopProgress(state *runState) {
 }
 
 func (t *Task) makeOnComplete(state *runState, depositCount int) spamoor.TxCompleteFn {
-	return func(tx *ethtypes.Transaction, receipt *ethtypes.Receipt, err error) {
+	return func(tx *txtypes.Transaction, receipt *txtypes.Receipt, err error) {
 		if state.pendingChan != nil {
 			<-state.pendingChan
 		}
@@ -684,7 +685,7 @@ func (t *Task) submitBatch(
 	spamoorClients []*spamoor.Client,
 	prepared []preparedDeposit,
 	onComplete spamoor.TxCompleteFn,
-) (*ethtypes.Transaction, error) {
+) (*txtypes.Transaction, error) {
 	count := len(prepared)
 
 	pubkeys := make([]byte, 0, count*48)
@@ -829,12 +830,7 @@ func (t *Task) scanBlockForDeposits(ctx context.Context, block *consensus.Block,
 		return
 	}
 
-	deposits, err := execRequests.Deposits()
-	if err != nil {
-		return
-	}
-
-	for _, depositReq := range deposits {
+	for _, depositReq := range execRequests.Deposits {
 		pubkeyStr := depositReq.Pubkey.String()
 		if pending[pubkeyStr] {
 			delete(pending, pubkeyStr)

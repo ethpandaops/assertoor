@@ -9,6 +9,8 @@ import (
 
 func GetExecutionExtraData(v *spec.VersionedSignedBeaconBlock) ([]byte, error) {
 	switch v.Version {
+	case spec.DataVersionPhase0, spec.DataVersionAltair:
+		return nil, errors.New("no execution payload before bellatrix")
 	case spec.DataVersionBellatrix:
 		if v.Bellatrix == nil || v.Bellatrix.Message == nil || v.Bellatrix.Message.Body == nil || v.Bellatrix.Message.Body.ExecutionPayload == nil {
 			return nil, errors.New("no bellatrix block")
@@ -39,11 +41,13 @@ func GetExecutionExtraData(v *spec.VersionedSignedBeaconBlock) ([]byte, error) {
 		}
 
 		return v.Fulu.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionGloas:
+	case spec.DataVersionGloas, spec.DataVersionHeze:
 		return nil, errors.New("gloas extra data is in separate payload")
-	default:
+	case spec.DataVersionUnknown:
 		return nil, errors.New("unknown version")
 	}
+
+	return nil, errors.New("unsupported version")
 }
 
 // GetPayloadExtraData returns the extra data from a gloas execution payload envelope.
@@ -73,7 +77,11 @@ func GetBlockBody(v *spec.VersionedSignedBeaconBlock) any {
 		return v.Fulu
 	case spec.DataVersionGloas:
 		return v.Gloas
-	default:
+	case spec.DataVersionHeze:
+		return v.Heze
+	case spec.DataVersionUnknown:
 		return nil
 	}
+
+	return nil
 }
