@@ -830,12 +830,7 @@ func (t *Task) scanBlockForDeposits(ctx context.Context, block *consensus.Block,
 		return
 	}
 
-	deposits, err := execRequests.Deposits()
-	if err != nil {
-		return
-	}
-
-	for _, depositReq := range deposits {
+	for _, depositReq := range execRequests.Deposits {
 		pubkeyStr := depositReq.Pubkey.String()
 		if pending[pubkeyStr] {
 			delete(pending, pubkeyStr)

@@ -7,7 +7,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0
 	github.com/ethereum/go-ethereum v1.17.10
 	github.com/ethpandaops/ethwallclock v0.5.0
-	github.com/ethpandaops/go-eth2-client v0.1.12
+	github.com/ethpandaops/go-eth2-client v0.1.13-0.20261204063124-fba2163aba3b
 	github.com/ethpandaops/service-authenticatoor v0.0.4
 	github.com/ethpandaops/spamoor v1.2.4
 	github.com/glebarez/go-sqlite v1.23.0
