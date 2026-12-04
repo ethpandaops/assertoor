@@ -317,6 +317,8 @@ func (t *Task) runAttestationStatsCheck(ctx context.Context, epoch uint64, check
 			}
 		} else {
 			t.passedEpochs = 0
+			t.logger.Infof("epoch %v attestation check failed: %v", epoch, reason)
+
 			if t.config.FailOnCheckMiss {
 				t.ctx.SetResult(types.TaskResultFailure)
 				t.ctx.ReportProgress(0, fmt.Sprintf("Attestation stats check failed for epoch %d: %s", epoch, reason))
