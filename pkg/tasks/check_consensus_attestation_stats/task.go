@@ -521,7 +521,17 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 			votes.headRoot = block.Root
 
 			if !isOk {
-				votes.dependentRoot = *parentRoot
+				// The parent is inside the epoch when an earlier block of the epoch
+				// was skipped, so resolve the epoch's dependent and target blocks
+				// from the chain instead of using the parent.
+				dependentRoot, targetRoot, found := epochBoundaryRoots(consensusBlockCache, block.Root, phase0.Slot(firstSlot))
+				if !found {
+					t.logger.Warnf("cannot find dependent block for epoch %v / head %v", epoch, block.Root.String())
+					continue
+				}
+
+				votes.dependentRoot = dependentRoot
+				votes.targetRoot = targetRoot
 
 				votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
 				if votes.attesterDuties == nil {
@@ -536,12 +546,6 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 				if votes.attesterDuties == nil {
 					t.logger.Warnf("cannot find attestor duties for epoch %v / root %v", epoch, votes.dependentRoot.String())
 					continue
-				}
-
-				if slot == firstSlot {
-					votes.targetRoot = block.Root
-				} else {
-					votes.targetRoot = *parentRoot
 				}
 			} else if allHeads[*parentRoot] {
 				delete(allHeads, *parentRoot)
@@ -651,6 +655,21 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 	t.logger.Debugf("aggregated epoch %v votes in %v", epoch, time.Since(t1))
 
 	return votes
+}
+
+// epochBoundaryRoots returns the dependent block of the epoch starting at
+// firstSlot (the latest block before it), whose state holds the epoch's
+// duties, and the epoch's target block (the latest block at or before
+// firstSlot), both on the chain of headRoot.
+func epochBoundaryRoots(cache *consensus.BlockCache, headRoot phase0.Root, firstSlot phase0.Slot) (dependentRoot, targetRoot phase0.Root, found bool) {
+	targetRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot)
+	if !found || firstSlot == 0 {
+		return targetRoot, targetRoot, found
+	}
+
+	dependentRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot-1)
+
+	return dependentRoot, targetRoot, found
 }
 
 // ancestorRootAtSlot walks back from root to the latest cached block at or

@@ -105,4 +105,24 @@ func TestAncestorRootAtSlot(t *testing.T) {
 			t.Errorf("ancestorRootAtSlot(%v, %v) = %x/%v, want %x/%v", test.from, test.slot, got[:1], found, test.want[:1], test.found)
 		}
 	}
+
+	boundaryTests := []struct {
+		name                      string
+		head, firstSlot           phase0.Slot
+		wantDependent, wantTarget phase0.Root
+	}{
+		// The epoch's first block (slot 6) was skipped, so the next block's
+		// parent is inside the epoch. Duties still come from slot 4 and the
+		// target stays slot 6, not the parent.
+		{name: "SkippedFirstBlock", head: 7, firstSlot: 6, wantDependent: roots[4], wantTarget: roots[6]},
+		// The epoch's first slot is missed: the target is the dependent block.
+		{name: "MissedFirstSlot", head: 7, firstSlot: 5, wantDependent: roots[4], wantTarget: roots[4]},
+	}
+
+	for _, test := range boundaryTests {
+		dependent, target, found := epochBoundaryRoots(cache, roots[test.head], test.firstSlot)
+		if !found || dependent != test.wantDependent || target != test.wantTarget {
+			t.Errorf("%v: epochBoundaryRoots = %x/%x/%v, want %x/%x", test.name, dependent[:1], target[:1], found, test.wantDependent[:1], test.wantTarget[:1])
+		}
+	}
 }
