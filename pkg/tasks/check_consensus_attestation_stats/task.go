@@ -200,6 +200,9 @@ func (t *Task) Execute(ctx context.Context) error {
 	}
 }
 
+// committeeRequestTimeout bounds each attempt to load an epoch's committees.
+const committeeRequestTimeout = 10 * time.Second
+
 func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 	consensusPool := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool()
 	specs := consensusPool.GetBlockCache().GetSpecs()
@@ -239,7 +242,16 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 
 	// Not every client serves non-finalized states (silver only serves the
 	// finalized one), so try the clients that have seen the block first and
-	// then the others, which may not have reported the block yet.
+	// then the other ready clients, which may not have reported the block yet.
+	// Each attempt is bounded, as this runs in the block event loop.
+	candidates := block.GetSeenBy()
+
+	for _, client := range consensusPool.GetAllEndpoints() {
+		if consensusPool.IsClientReady(client) {
+			candidates = append(candidates, client)
+		}
+	}
+
 	var (
 		committees []*v1.BeaconCommittee
 		loaded     bool
@@ -247,16 +259,21 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 
 	triedClients := map[*consensus.Client]bool{}
 
-	for _, client := range append(block.GetSeenBy(), consensusPool.GetAllEndpoints()...) {
+	for _, client := range candidates {
 		if triedClients[client] {
 			continue
 		}
 
 		triedClients[client] = true
 
+		reqCtx, cancel := context.WithTimeout(ctx, committeeRequestTimeout)
+
 		var err error
 
-		committees, err = client.GetRPCClient().GetCommitteeDuties(ctx, parentStateRoot.String(), currentBlockEpoch)
+		committees, err = client.GetRPCClient().GetCommitteeDuties(reqCtx, parentStateRoot.String(), currentBlockEpoch)
+
+		cancel()
+
 		if err == nil {
 			loaded = true
 			break
