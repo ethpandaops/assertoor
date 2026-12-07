@@ -1,10 +1,13 @@
 package checkconsensusattestationstats
 
 import (
+	"context"
 	"testing"
 
+	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
 	"github.com/sirupsen/logrus"
 )
@@ -60,5 +63,46 @@ func TestCheckEpochVotesReason(t *testing.T) {
 	passed, reason = task.checkEpochVotes(10, votes)
 	if passed || reason != "no active validators match" {
 		t.Fatalf("got passed=%v reason=%q", passed, reason)
+	}
+}
+
+func TestAncestorRootAtSlot(t *testing.T) {
+	cache, err := consensus.NewBlockCache(context.Background(), logrus.New(), 64)
+	if err != nil {
+		t.Fatalf("failed creating block cache: %v", err)
+	}
+
+	// Chain 3 <- 4 <- 6 <- 7: slot 5 is missed.
+	roots := map[phase0.Slot]phase0.Root{3: {3}, 4: {4}, 6: {6}, 7: {7}}
+	parents := map[phase0.Slot]phase0.Slot{4: 3, 6: 4, 7: 6}
+
+	for slot, root := range roots {
+		block, _ := cache.AddBlock(root, slot)
+		block.SetHeader(&phase0.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{
+			Slot:       slot,
+			ParentRoot: roots[parents[slot]],
+		}})
+	}
+
+	tests := []struct {
+		from, slot phase0.Slot
+		want       phase0.Root
+		found      bool
+	}{
+		// Inclusion delay 2 (PQ): an attestation for slot 6 included in the
+		// block after 7 must match slot 6, not the parent at slot 7.
+		{from: 7, slot: 6, want: roots[6], found: true},
+		// A missed slot votes for the latest block before it.
+		{from: 7, slot: 5, want: roots[4], found: true},
+		{from: 6, slot: 6, want: roots[6], found: true},
+		// Walking past the cached chain finds nothing.
+		{from: 4, slot: 1, found: false},
+	}
+
+	for _, test := range tests {
+		got, found := ancestorRootAtSlot(cache, roots[test.from], test.slot)
+		if found != test.found || got != test.want {
+			t.Errorf("ancestorRootAtSlot(%v, %v) = %x/%v, want %x/%v", test.from, test.slot, got[:1], found, test.want[:1], test.found)
+		}
 	}
 }
