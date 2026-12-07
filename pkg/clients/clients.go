@@ -14,7 +14,6 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/events"
 	"github.com/ethpandaops/go-eth2-client/spec"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/sirupsen/logrus"
 )
 
@@ -171,23 +170,13 @@ func (pool *ClientPool) notifyELBlockFromBeaconBlock(poolClient *PoolClient, blo
 }
 
 func (pool *ClientPool) notifyELBlockFromPayload(poolClient *PoolClient, block *consensus.Block) {
-	payload := block.GetPayload()
-	if payload == nil {
+	payloadData := consensus.GetPayloadEnvelope(block.GetPayload())
+	if payloadData == nil || payloadData.Payload == nil {
 		return
 	}
 
-	var payloadData *gloas.SignedExecutionPayloadEnvelope
-
-	if payload.Version == spec.DataVersionGloas || payload.Version == spec.DataVersionHeze {
-		payloadData = payload.Gloas
-	}
-
-	if payloadData == nil {
-		return
-	}
-
-	hash := common.Hash(payloadData.Message.Payload.BlockHash)
-	number := payloadData.Message.Payload.BlockNumber
+	hash := common.Hash(payloadData.Payload.BlockHash)
+	number := payloadData.Payload.BlockNumber
 
 	poolClient.ExecutionClient.NotifyNewBlock(hash, number)
 }

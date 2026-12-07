@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
@@ -236,9 +237,35 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 		return
 	}
 
-	committees, err := block.GetSeenBy()[0].GetRPCClient().GetCommitteeDuties(ctx, parentStateRoot.String(), currentBlockEpoch)
-	if err != nil {
-		t.logger.Warnf("could not load epoch %v committees", currentBlockEpoch, parentStateRoot.String())
+	// Not every client serves non-finalized states (silver only serves the
+	// finalized one), so try the clients that have seen the block first and
+	// then the others, which may not have reported the block yet.
+	var (
+		committees []*v1.BeaconCommittee
+		loaded     bool
+	)
+
+	triedClients := map[*consensus.Client]bool{}
+
+	for _, client := range append(block.GetSeenBy(), consensusPool.GetAllEndpoints()...) {
+		if triedClients[client] {
+			continue
+		}
+
+		triedClients[client] = true
+
+		var err error
+
+		committees, err = client.GetRPCClient().GetCommitteeDuties(ctx, parentStateRoot.String(), currentBlockEpoch)
+		if err == nil {
+			loaded = true
+			break
+		}
+
+		t.logger.Warnf("could not load epoch %v committees for state %v from %v: %v", currentBlockEpoch, parentStateRoot.String(), client.GetName(), err)
+	}
+
+	if !loaded {
 		return
 	}
 

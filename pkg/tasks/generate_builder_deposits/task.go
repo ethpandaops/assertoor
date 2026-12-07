@@ -357,9 +357,9 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 			// Builder deposit requests only exist on Gloas+ and live in the
 			// separate execution payload envelope.
 			if blockData.Version >= spec.DataVersionGloas {
-				payload := block.AwaitPayload(ctx, 2*time.Second)
-				if payload != nil && payload.Gloas != nil && payload.Gloas.Message.ExecutionRequests != nil {
-					for _, depositReq := range payload.Gloas.Message.ExecutionRequests.BuilderDeposits {
+				payload := consensus.GetPayloadEnvelope(block.AwaitPayload(ctx, 2*time.Second))
+				if payload != nil && payload.ExecutionRequests != nil {
+					for _, depositReq := range payload.ExecutionRequests.BuilderDeposits {
 						pubkeyStr := depositReq.Pubkey.String()
 						if pendingPubkeys[pubkeyStr] {
 							delete(pendingPubkeys, pubkeyStr)

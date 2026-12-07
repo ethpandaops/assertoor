@@ -252,7 +252,7 @@ func (t *Task) checkBlock(ctx context.Context, block *consensus.Block) bool {
 	}
 
 	// For gloas+ blocks, load payload if any payload-dependent checks are configured
-	var payload *gloas.SignedExecutionPayloadEnvelope
+	var payload *gloas.ExecutionPayloadEnvelope
 
 	isGloas := blockData.Version >= spec.DataVersionGloas
 	if isGloas && t.needsPayload() {
@@ -262,7 +262,7 @@ func (t *Task) checkBlock(ctx context.Context, block *consensus.Block) bool {
 			return false
 		}
 
-		payload = payloadEnvelope.Gloas
+		payload = consensus.GetPayloadEnvelope(payloadEnvelope)
 	}
 
 	// check validator name
@@ -402,7 +402,7 @@ func (t *Task) checkBlockValidatorName(block *consensus.Block, blockData *spec.V
 	return true
 }
 
-func (t *Task) checkBlockExtraData(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockExtraData(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	var extraData []byte
 
 	var err error
@@ -698,16 +698,16 @@ func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *spec.Vers
 	return true
 }
 
-func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	var withdrawals []*capella.Withdrawal
 
 	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
+		if payload == nil || payload.Payload == nil {
 			t.logger.Warnf("could not get withdrawals for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
 			return false
 		}
 
-		withdrawals = payload.Message.Payload.Withdrawals
+		withdrawals = payload.Payload.Withdrawals
 	} else {
 		var err error
 
@@ -769,16 +769,16 @@ func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.Ver
 	return true
 }
 
-func (t *Task) checkBlockTransactions(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockTransactions(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	var txCount int
 
 	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
+		if payload == nil || payload.Payload == nil {
 			t.logger.Warnf("could not get transactions for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
 			return false
 		}
 
-		txCount = len(payload.Message.Payload.Transactions)
+		txCount = len(payload.Payload.Transactions)
 	} else {
 		transactions, err := blockData.ExecutionTransactions()
 		if err != nil {
@@ -813,7 +813,7 @@ func (t *Task) checkBlockBlobs(block *consensus.Block, blockData *spec.Versioned
 }
 
 //nolint:dupl // structurally similar to checkBlockBuilderDepositRequests but operates on validator deposits
-func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
 	if !ok {
 		return false
@@ -862,7 +862,7 @@ func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *spec
 	return true
 }
 
-func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
 	if !ok {
 		return false
@@ -915,7 +915,7 @@ func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *s
 	return true
 }
 
-func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
 	if !ok {
 		return false
@@ -976,14 +976,14 @@ func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData
 // execution payload envelope; for Electra/Fulu they are part of the beacon block
 // body. The result is normalized to a gloas.ExecutionRequests so callers can access
 // all request types (including builder deposits/exits) uniformly.
-func (t *Task) getExecutionRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) (*gloas.ExecutionRequests, bool) {
+func (t *Task) getExecutionRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) (*gloas.ExecutionRequests, bool) {
 	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.ExecutionRequests == nil {
+		if payload == nil || payload.ExecutionRequests == nil {
 			t.logger.Warnf("could not get execution requests for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
 			return nil, false
 		}
 
-		return payload.Message.ExecutionRequests, true
+		return payload.ExecutionRequests, true
 	}
 
 	requests, err := blockData.ExecutionRequests()
@@ -1000,7 +1000,7 @@ func (t *Task) getExecutionRequests(block *consensus.Block, blockData *spec.Vers
 }
 
 //nolint:dupl // structurally similar to checkBlockDepositRequests but operates on builder deposits
-func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
 	if !ok {
 		return false
@@ -1047,7 +1047,7 @@ func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockDat
 	return true
 }
 
-func (t *Task) checkBlockBuilderExitRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
+func (t *Task) checkBlockBuilderExitRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.ExecutionPayloadEnvelope) bool {
 	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
 	if !ok {
 		return false

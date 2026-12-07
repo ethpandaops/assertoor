@@ -809,9 +809,9 @@ func (t *Task) scanBlockForDeposits(ctx context.Context, block *consensus.Block,
 	if blockData.Version >= spec.DataVersionGloas {
 		payload := block.AwaitPayload(ctx, 2*time.Second)
 		if payload != nil {
-			payloadData := payload.Gloas
-			if payloadData != nil && payloadData.Message.ExecutionRequests != nil {
-				for _, depositReq := range payloadData.Message.ExecutionRequests.Deposits {
+			payloadData := consensus.GetPayloadEnvelope(payload)
+			if payloadData != nil && payloadData.ExecutionRequests != nil {
+				for _, depositReq := range payloadData.ExecutionRequests.Deposits {
 					pubkeyStr := depositReq.Pubkey.String()
 					if pending[pubkeyStr] {
 						delete(pending, pubkeyStr)

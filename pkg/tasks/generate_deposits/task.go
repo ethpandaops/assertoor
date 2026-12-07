@@ -390,9 +390,9 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 				payload := block.AwaitPayload(ctx, 2*time.Second)
 
 				if payload != nil {
-					payloadData := payload.Gloas
-					if payloadData != nil && payloadData.Message.ExecutionRequests != nil {
-						for _, depositReq := range payloadData.Message.ExecutionRequests.Deposits {
+					payloadData := consensus.GetPayloadEnvelope(payload)
+					if payloadData != nil && payloadData.ExecutionRequests != nil {
+						for _, depositReq := range payloadData.ExecutionRequests.Deposits {
 							pubkeyStr := depositReq.Pubkey.String()
 							if pendingPubkeys[pubkeyStr] {
 								delete(pendingPubkeys, pubkeyStr)

@@ -73,45 +73,65 @@ func (pool *Pool) GetBlockCache() *BlockCache {
 
 func (pool *Pool) GetValidatorSet() map[phase0.ValidatorIndex]*v1.Validator {
 	return pool.blockCache.getCachedValidatorSet(func() map[phase0.ValidatorIndex]*v1.Validator {
-		client := pool.GetReadyEndpoint(AnyClient)
-		if client == nil {
+		clients := pool.getReadyEndpointsWithFallback()
+		if len(clients) == 0 {
 			pool.logger.Errorf("could not load validator set: no ready client")
 			return nil
 		}
 
-		valset, err := client.GetRPCClient().GetStateValidators(client.clientCtx, "head")
-		if err != nil {
-			pool.logger.Errorf("could not load validator set: %v", err)
-			return nil
+		for _, client := range clients {
+			valset, err := client.GetRPCClient().GetStateValidators(client.clientCtx, "head")
+			if err == nil {
+				return valset
+			}
+
+			pool.logger.Warnf("could not load validator set from %v: %v", client.GetName(), err)
 		}
 
-		return valset
+		return nil
 	})
 }
 
 func (pool *Pool) GetBuilderSet() []*BuilderInfo {
 	return pool.blockCache.getCachedBuilderSet(func() []*BuilderInfo {
-		client := pool.GetReadyEndpoint(AnyClient)
-		if client == nil {
+		clients := pool.getReadyEndpointsWithFallback()
+		if len(clients) == 0 {
 			pool.logger.Errorf("could not load builder set: no ready client")
 			return nil
 		}
 
-		state, err := client.GetRPCClient().GetState(client.clientCtx, "head")
-		if err != nil {
-			pool.logger.Errorf("could not load beacon state for builder set: %v", err)
+		var state *spec.VersionedBeaconState
+
+		for _, client := range clients {
+			var err error
+
+			state, err = client.GetRPCClient().GetState(client.clientCtx, "head")
+			if err == nil {
+				break
+			}
+
+			pool.logger.Warnf("could not load beacon state for builder set from %v: %v", client.GetName(), err)
+		}
+
+		if state == nil {
 			return nil
 		}
 
-		if state.Version < spec.DataVersionGloas || state.Gloas == nil {
+		if state.Version < spec.DataVersionGloas {
+			return nil
+		}
+
+		stateBuilders, err := state.Builders()
+		if err != nil {
+			pool.logger.Errorf("could not load builders from beacon state: %v", err)
 			return nil
 		}
 
 		// Update validator set cache from the same state
 		pool.updateValidatorSetFromState(state)
 
-		builders := make([]*BuilderInfo, len(state.Gloas.Builders))
-		for i, b := range state.Gloas.Builders {
+		builders := make([]*BuilderInfo, len(stateBuilders))
+		for i, b := range stateBuilders {
 			builders[i] = &BuilderInfo{
 				Index:   gloas.BuilderIndex(i),
 				Builder: b,
@@ -235,6 +255,28 @@ func (pool *Pool) GetReadyEndpoint(clientType ClientType) *Client {
 	selectedClient := pool.runClientScheduler(readyClients, clientType)
 
 	return selectedClient
+}
+
+// getReadyEndpointsWithFallback returns the ready clients of the canonical fork,
+// starting with the one GetReadyEndpoint would pick. Callers that query the head
+// state try the next client when one fails, because some clients (such as silver)
+// only serve the finalized state.
+func (pool *Pool) getReadyEndpointsWithFallback() []*Client {
+	canonicalFork := pool.GetCanonicalFork(-1)
+	if canonicalFork == nil || len(canonicalFork.ReadyClients) == 0 {
+		return nil
+	}
+
+	selectedClient := pool.runClientScheduler(canonicalFork.ReadyClients, AnyClient)
+	clients := []*Client{selectedClient}
+
+	for _, client := range canonicalFork.ReadyClients {
+		if client != selectedClient {
+			clients = append(clients, client)
+		}
+	}
+
+	return clients
 }
 
 func (pool *Pool) AwaitReadyEndpoint(ctx context.Context, clientType ClientType) *Client {

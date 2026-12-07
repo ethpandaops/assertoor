@@ -31,6 +31,7 @@ type ChainSpec struct {
 	FuluForkEpoch        uint64         `yaml:"FULU_FORK_EPOCH"`
 	GloasForkEpoch       uint64         `yaml:"GLOAS_FORK_EPOCH"`
 	HezeForkEpoch        uint64         `yaml:"HEZE_FORK_EPOCH"`
+	PqForkEpoch          uint64         `yaml:"PQ_FORK_EPOCH"`
 	SlotDurationMs       uint64         `yaml:"SLOT_DURATION_MS"`
 	SlotsPerEpoch        uint64         `yaml:"SLOTS_PER_EPOCH"`
 	MaxCommitteesPerSlot uint64         `yaml:"MAX_COMMITTEES_PER_SLOT"`
@@ -54,6 +55,7 @@ func NewChainSpec() *ChainSpec {
 		FuluForkEpoch:      FarFutureEpoch,
 		GloasForkEpoch:     FarFutureEpoch,
 		HezeForkEpoch:      FarFutureEpoch,
+		PqForkEpoch:        FarFutureEpoch,
 	}
 }
 
@@ -75,6 +77,8 @@ func (chain *ChainSpec) IsGloasActive(slot phase0.Slot) bool {
 // Eth-Consensus-Version header.
 func (chain *ChainSpec) DataVersionAtSlot(slot phase0.Slot) spec.DataVersion {
 	switch {
+	case chain.isForkActive(chain.PqForkEpoch, slot):
+		return spec.DataVersionPQ
 	case chain.isForkActive(chain.HezeForkEpoch, slot):
 		return spec.DataVersionHeze
 	case chain.isForkActive(chain.GloasForkEpoch, slot):

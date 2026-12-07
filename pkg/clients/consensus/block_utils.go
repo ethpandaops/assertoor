@@ -41,7 +41,7 @@ func GetExecutionExtraData(v *spec.VersionedSignedBeaconBlock) ([]byte, error) {
 		}
 
 		return v.Fulu.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionGloas, spec.DataVersionHeze:
+	case spec.DataVersionGloas, spec.DataVersionHeze, spec.DataVersionPQ:
 		return nil, errors.New("gloas extra data is in separate payload")
 	case spec.DataVersionUnknown:
 		return nil, errors.New("unknown version")
@@ -50,13 +50,60 @@ func GetExecutionExtraData(v *spec.VersionedSignedBeaconBlock) ([]byte, error) {
 	return nil, errors.New("unsupported version")
 }
 
-// GetPayloadExtraData returns the extra data from a gloas execution payload envelope.
-func GetPayloadExtraData(payload *gloas.SignedExecutionPayloadEnvelope) ([]byte, error) {
-	if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
+// GetPayloadEnvelope returns the message of a gloas+ execution payload envelope.
+// PQ envelopes are returned in the gloas layout, without the execution requests
+// that only PQ has (preregistrations and execution layer voluntary exits).
+func GetPayloadEnvelope(v *spec.VersionedSignedExecutionPayloadEnvelope) *gloas.ExecutionPayloadEnvelope {
+	if v == nil {
+		return nil
+	}
+
+	switch v.Version {
+	case spec.DataVersionGloas, spec.DataVersionHeze:
+		if v.Gloas == nil {
+			return nil
+		}
+
+		return v.Gloas.Message
+	case spec.DataVersionPQ:
+		if v.PQ == nil || v.PQ.Message == nil {
+			return nil
+		}
+
+		msg := v.PQ.Message
+		envelope := &gloas.ExecutionPayloadEnvelope{
+			Payload:               msg.Payload,
+			BuilderIndex:          msg.BuilderIndex,
+			BeaconBlockRoot:       msg.BeaconBlockRoot,
+			ParentBeaconBlockRoot: msg.ParentBeaconBlockRoot,
+		}
+
+		if msg.ExecutionRequests != nil {
+			envelope.ExecutionRequests = &gloas.ExecutionRequests{
+				Deposits:        msg.ExecutionRequests.Deposits,
+				Withdrawals:     msg.ExecutionRequests.Withdrawals,
+				Consolidations:  msg.ExecutionRequests.Consolidations,
+				BuilderDeposits: msg.ExecutionRequests.BuilderDeposits,
+				BuilderExits:    msg.ExecutionRequests.BuilderExits,
+			}
+		}
+
+		return envelope
+	case spec.DataVersionUnknown, spec.DataVersionPhase0, spec.DataVersionAltair, spec.DataVersionBellatrix,
+		spec.DataVersionCapella, spec.DataVersionDeneb, spec.DataVersionElectra, spec.DataVersionFulu:
+		return nil
+	}
+
+	return nil
+}
+
+// GetPayloadExtraData returns the extra data from a gloas+ execution payload envelope.
+func GetPayloadExtraData(payload *gloas.ExecutionPayloadEnvelope) ([]byte, error) {
+	if payload == nil || payload.Payload == nil {
 		return nil, errors.New("no payload")
 	}
 
-	return payload.Message.Payload.ExtraData, nil
+	return payload.Payload.ExtraData, nil
 }
 
 func GetBlockBody(v *spec.VersionedSignedBeaconBlock) any {
@@ -79,6 +126,8 @@ func GetBlockBody(v *spec.VersionedSignedBeaconBlock) any {
 		return v.Gloas
 	case spec.DataVersionHeze:
 		return v.Heze
+	case spec.DataVersionPQ:
+		return v.PQ
 	case spec.DataVersionUnknown:
 		return nil
 	}
