@@ -224,19 +224,31 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 		return
 	}
 
-	parentStateRoot := parentBlock.GetHeader().Message.StateRoot
+	t.loadEpochDuties(ctx, currentBlockEpoch, parentBlock, block.GetSeenBy())
+}
 
-	if t.attesterDutyMap[currentBlockEpoch] == nil {
-		t.attesterDutyMap[currentBlockEpoch] = map[phase0.Root]*attesterDuties{}
-	} else if t.attesterDutyMap[currentBlockEpoch][parentBlock.Root] != nil {
+// loadEpochDuties loads the attester duties of epoch from the state of its
+// dependent block (the last block before the epoch) into attesterDutyMap.
+func (t *Task) loadEpochDuties(ctx context.Context, epoch uint64, dependentBlock *consensus.Block, seenBy []*consensus.Client) {
+	consensusPool := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool()
+
+	if dependentBlock.GetHeader() == nil {
 		return
 	}
 
-	t.logger.Infof("loading epoch %v duties (dependent: %v)", currentBlockEpoch, parentBlock.Root.String())
+	parentStateRoot := dependentBlock.GetHeader().Message.StateRoot
+
+	if t.attesterDutyMap[epoch] == nil {
+		t.attesterDutyMap[epoch] = map[phase0.Root]*attesterDuties{}
+	} else if t.attesterDutyMap[epoch][dependentBlock.Root] != nil {
+		return
+	}
+
+	t.logger.Infof("loading epoch %v duties (dependent: %v)", epoch, dependentBlock.Root.String())
 
 	validators := consensusPool.GetValidatorSet()
 	if validators == nil {
-		t.logger.Warnf("could not load validators", currentBlockEpoch, parentStateRoot.String())
+		t.logger.Warnf("could not load validators for epoch %v", epoch)
 		return
 	}
 
@@ -244,7 +256,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 	// finalized one), so try the clients that have seen the block first and
 	// then the other ready clients, which may not have reported the block yet.
 	// Each attempt is bounded, as this runs in the block event loop.
-	candidates := block.GetSeenBy()
+	candidates := seenBy
 
 	for _, client := range consensusPool.GetAllEndpoints() {
 		if consensusPool.IsClientReady(client) {
@@ -270,7 +282,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 
 		var err error
 
-		committees, err = client.GetRPCClient().GetCommitteeDuties(reqCtx, parentStateRoot.String(), currentBlockEpoch)
+		committees, err = client.GetRPCClient().GetCommitteeDuties(reqCtx, parentStateRoot.String(), epoch)
 
 		cancel()
 
@@ -279,7 +291,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 			break
 		}
 
-		t.logger.Warnf("could not load epoch %v committees for state %v from %v: %v", currentBlockEpoch, parentStateRoot.String(), client.GetName(), err)
+		t.logger.Warnf("could not load epoch %v committees for state %v from %v: %v", epoch, parentStateRoot.String(), client.GetName(), err)
 	}
 
 	if !loaded {
@@ -295,7 +307,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 			continue
 		}
 
-		if uint64(validator.Validator.ActivationEpoch) <= currentBlockEpoch && currentBlockEpoch < uint64(validator.Validator.ExitEpoch) {
+		if uint64(validator.Validator.ActivationEpoch) <= epoch && epoch < uint64(validator.Validator.ExitEpoch) {
 			attesterDuties.validatorCount++
 			attesterDuties.validatorBalance += uint64(validator.Validator.EffectiveBalance)
 		}
@@ -319,7 +331,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 		}
 	}
 
-	t.attesterDutyMap[currentBlockEpoch][parentBlock.Root] = attesterDuties
+	t.attesterDutyMap[epoch][dependentBlock.Root] = attesterDuties
 }
 
 func (t *Task) matchesValidator(index uint64) bool {
@@ -509,18 +521,31 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 			votes.headRoot = block.Root
 
 			if !isOk {
-				votes.dependentRoot = *parentRoot
-
-				votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
-				if votes.attesterDuties == nil {
-					t.logger.Warnf("cannot find attestor duties for epoch %v / root %v", epoch, votes.dependentRoot.String())
+				// The parent is inside the epoch when an earlier block of the epoch
+				// was skipped, so resolve the epoch's dependent and target blocks
+				// from the chain instead of using the parent.
+				dependentRoot, targetRoot, found := epochBoundaryRoots(consensusBlockCache, block.Root, phase0.Slot(firstSlot))
+				if !found {
+					t.logger.Warnf("cannot find dependent block for epoch %v / head %v", epoch, block.Root.String())
 					continue
 				}
 
-				if slot == firstSlot {
-					votes.targetRoot = block.Root
-				} else {
-					votes.targetRoot = *parentRoot
+				votes.dependentRoot = dependentRoot
+				votes.targetRoot = targetRoot
+
+				votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
+				if votes.attesterDuties == nil {
+					// Loading at the epoch boundary can fail when the beacon node has
+					// not indexed the dependent state yet; it is available by now.
+					if dependentBlock := consensusBlockCache.GetCachedBlockByRoot(votes.dependentRoot); dependentBlock != nil {
+						t.loadEpochDuties(ctx, epoch, dependentBlock, block.GetSeenBy())
+						votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
+					}
+				}
+
+				if votes.attesterDuties == nil {
+					t.logger.Warnf("cannot find attestor duties for epoch %v / root %v", epoch, votes.dependentRoot.String())
+					continue
 				}
 			} else if allHeads[*parentRoot] {
 				delete(allHeads, *parentRoot)
@@ -588,7 +613,11 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 					}
 				}
 
-				if bytes.Equal(attData.BeaconBlockRoot[:], parentRoot[:]) {
+				// A head vote matches the latest block at or before the attested slot.
+				// That is the parent only when the attestation is included one slot
+				// later; PQ needs at least two (MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+				headRoot, found := ancestorRootAtSlot(consensusBlockCache, *parentRoot, attData.Slot)
+				if found && bytes.Equal(attData.BeaconBlockRoot[:], headRoot[:]) {
 					if isNextEpoch {
 						votes.nextEpoch.headVoteCount += voteCount
 						votes.nextEpoch.headVoteAmount += voteAmount
@@ -617,6 +646,43 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 	t.logger.Debugf("aggregated epoch %v votes in %v", epoch, time.Since(t1))
 
 	return votes
+}
+
+// epochBoundaryRoots returns the dependent block of the epoch starting at
+// firstSlot (the latest block before it), whose state holds the epoch's
+// duties, and the epoch's target block (the latest block at or before
+// firstSlot), both on the chain of headRoot.
+func epochBoundaryRoots(cache *consensus.BlockCache, headRoot phase0.Root, firstSlot phase0.Slot) (dependentRoot, targetRoot phase0.Root, found bool) {
+	targetRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot)
+	if !found || firstSlot == 0 {
+		return targetRoot, targetRoot, found
+	}
+
+	dependentRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot-1)
+
+	return dependentRoot, targetRoot, found
+}
+
+// ancestorRootAtSlot walks back from root to the latest cached block at or
+// before slot and returns its root.
+func ancestorRootAtSlot(cache *consensus.BlockCache, root phase0.Root, slot phase0.Slot) (phase0.Root, bool) {
+	for {
+		block := cache.GetCachedBlockByRoot(root)
+		if block == nil {
+			return phase0.Root{}, false
+		}
+
+		if block.Slot <= slot {
+			return root, true
+		}
+
+		parentRoot := block.GetParentRoot()
+		if parentRoot == nil {
+			return phase0.Root{}, false
+		}
+
+		root = *parentRoot
+	}
 }
 
 // committeeBitSet reports whether the committee-th bit is set in b.

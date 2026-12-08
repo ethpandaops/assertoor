@@ -1,10 +1,13 @@
 package checkconsensusattestationstats
 
 import (
+	"context"
 	"testing"
 
+	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
 	"github.com/sirupsen/logrus"
 )
@@ -60,5 +63,66 @@ func TestCheckEpochVotesReason(t *testing.T) {
 	passed, reason = task.checkEpochVotes(10, votes)
 	if passed || reason != "no active validators match" {
 		t.Fatalf("got passed=%v reason=%q", passed, reason)
+	}
+}
+
+func TestAncestorRootAtSlot(t *testing.T) {
+	cache, err := consensus.NewBlockCache(context.Background(), logrus.New(), 64)
+	if err != nil {
+		t.Fatalf("failed creating block cache: %v", err)
+	}
+
+	// Chain 3 <- 4 <- 6 <- 7: slot 5 is missed.
+	roots := map[phase0.Slot]phase0.Root{3: {3}, 4: {4}, 6: {6}, 7: {7}}
+	parents := map[phase0.Slot]phase0.Slot{4: 3, 6: 4, 7: 6}
+
+	for slot, root := range roots {
+		block, _ := cache.AddBlock(root, slot)
+		block.SetHeader(&phase0.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{
+			Slot:       slot,
+			ParentRoot: roots[parents[slot]],
+		}})
+	}
+
+	tests := []struct {
+		from, slot phase0.Slot
+		want       phase0.Root
+		found      bool
+	}{
+		// Inclusion delay 2 (PQ): an attestation for slot 6 included in the
+		// block after 7 must match slot 6, not the parent at slot 7.
+		{from: 7, slot: 6, want: roots[6], found: true},
+		// A missed slot votes for the latest block before it.
+		{from: 7, slot: 5, want: roots[4], found: true},
+		{from: 6, slot: 6, want: roots[6], found: true},
+		// Walking past the cached chain finds nothing.
+		{from: 4, slot: 1, found: false},
+	}
+
+	for _, test := range tests {
+		got, found := ancestorRootAtSlot(cache, roots[test.from], test.slot)
+		if found != test.found || got != test.want {
+			t.Errorf("ancestorRootAtSlot(%v, %v) = %x/%v, want %x/%v", test.from, test.slot, got[:1], found, test.want[:1], test.found)
+		}
+	}
+
+	boundaryTests := []struct {
+		name                      string
+		head, firstSlot           phase0.Slot
+		wantDependent, wantTarget phase0.Root
+	}{
+		// The epoch's first block (slot 6) was skipped, so the next block's
+		// parent is inside the epoch. Duties still come from slot 4 and the
+		// target stays slot 6, not the parent.
+		{name: "SkippedFirstBlock", head: 7, firstSlot: 6, wantDependent: roots[4], wantTarget: roots[6]},
+		// The epoch's first slot is missed: the target is the dependent block.
+		{name: "MissedFirstSlot", head: 7, firstSlot: 5, wantDependent: roots[4], wantTarget: roots[4]},
+	}
+
+	for _, test := range boundaryTests {
+		dependent, target, found := epochBoundaryRoots(cache, roots[test.head], test.firstSlot)
+		if !found || dependent != test.wantDependent || target != test.wantTarget {
+			t.Errorf("%v: epochBoundaryRoots = %x/%x/%v, want %x/%x", test.name, dependent[:1], target[:1], found, test.wantDependent[:1], test.wantTarget[:1])
+		}
 	}
 }
