@@ -119,10 +119,6 @@ func (bc *BeaconClient) getJSON(ctx context.Context, requrl string, returnValue 
 	return nil
 }
 
-func (bc *BeaconClient) postJSON(ctx context.Context, requrl string, postData, returnValue interface{}) error {
-	return bc.postJSONWithHeaders(ctx, requrl, postData, returnValue, nil)
-}
-
 func (bc *BeaconClient) postJSONWithHeaders(ctx context.Context, requrl string, postData, returnValue interface{}, extraHeaders map[string]string) error {
 	logurl := getRedactedURL(requrl)
 
