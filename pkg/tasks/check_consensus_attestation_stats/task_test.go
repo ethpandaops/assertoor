@@ -7,6 +7,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
 	"github.com/sirupsen/logrus"
@@ -78,7 +79,7 @@ func TestAncestorRootAtSlot(t *testing.T) {
 
 	for slot, root := range roots {
 		block, _ := cache.AddBlock(root, slot)
-		block.SetHeader(&phase0.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{
+		block.SetHeader(&all.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{
 			Slot:       slot,
 			ParentRoot: roots[parents[slot]],
 		}})
