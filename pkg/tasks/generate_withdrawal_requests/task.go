@@ -17,7 +17,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/types"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
@@ -304,7 +304,7 @@ func (t *Task) generateWithdrawal(ctx context.Context, accountIdx uint64, onComp
 	if t.config.SourcePubkey != "" {
 		sourcePubkey = ethcommon.FromHex(t.config.SourcePubkey)
 	} else {
-		var sourceValidator *v1.Validator
+		var sourceValidator *v1all.Validator
 
 		validatorSet := clientPool.GetConsensusPool().GetValidatorSet()
 		sourceSelector := ""
@@ -322,7 +322,7 @@ func (t *Task) generateWithdrawal(ctx context.Context, accountIdx uint64, onComp
 			sourceSelector = fmt.Sprintf("(pubkey: 0x%x)", sourceValidatorPubkey)
 
 			for _, val := range validatorSet {
-				if bytes.Equal(val.Validator.PublicKey[:], sourceValidatorPubkey) {
+				if bytes.Equal(consensus.ValidatorPubkey(val.Validator), sourceValidatorPubkey) {
 					sourceValidator = val
 					break
 				}

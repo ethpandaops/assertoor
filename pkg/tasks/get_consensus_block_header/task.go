@@ -21,7 +21,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus/rpc"
 	"github.com/ethpandaops/assertoor/pkg/helper"
 	"github.com/ethpandaops/assertoor/pkg/types"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
@@ -151,7 +151,7 @@ func (t *Task) pickClient() (*clients.PoolClient, error) {
 // fetchHeader dispatches to the appropriate RPC method based on
 // config priority: explicit BlockRoot wins over Slot, which wins over
 // the default "head minus HeadOffset" walk.
-func (t *Task) fetchHeader(ctx context.Context, rpcClient *rpc.BeaconClient) (*v1.BeaconBlockHeader, error) {
+func (t *Task) fetchHeader(ctx context.Context, rpcClient *rpc.BeaconClient) (*v1all.BeaconBlockHeader, error) {
 	if t.config.BlockRoot != "" {
 		root, err := parseRoot(t.config.BlockRoot)
 		if err != nil {
@@ -194,7 +194,7 @@ func (t *Task) fetchHeader(ctx context.Context, rpcClient *rpc.BeaconClient) (*v
 	return t.fetchHeaderBySlot(ctx, rpcClient, target)
 }
 
-func (t *Task) fetchHeaderBySlot(ctx context.Context, rpcClient *rpc.BeaconClient, target uint64) (*v1.BeaconBlockHeader, error) {
+func (t *Task) fetchHeaderBySlot(ctx context.Context, rpcClient *rpc.BeaconClient, target uint64) (*v1all.BeaconBlockHeader, error) {
 	var lastErr error
 
 	for i := 0; i < t.config.MaxLookback; i++ {

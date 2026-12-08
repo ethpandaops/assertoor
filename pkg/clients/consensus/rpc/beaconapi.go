@@ -14,8 +14,10 @@ import (
 	eth2client "github.com/ethpandaops/go-eth2-client"
 	"github.com/ethpandaops/go-eth2-client/api"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/http"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/capella"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/rs/zerolog"
@@ -263,13 +265,13 @@ func (bc *BeaconClient) GetConfigSpecs(ctx context.Context) (map[string]interfac
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetLatestBlockHead(ctx context.Context) (*v1.BeaconBlockHeader, error) {
+func (bc *BeaconClient) GetLatestBlockHead(ctx context.Context) (*v1all.BeaconBlockHeader, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.BeaconBlockHeadersProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get beacon block headers not supported")
 	}
 
-	result, err := provider.BeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
+	result, err := provider.AgnosticBeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
 		Block: "head",
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -301,13 +303,13 @@ func (bc *BeaconClient) GetFinalityCheckpoints(ctx context.Context) (*v1.Finalit
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetBlockHeaderByBlockroot(ctx context.Context, blockroot phase0.Root) (*v1.BeaconBlockHeader, error) {
+func (bc *BeaconClient) GetBlockHeaderByBlockroot(ctx context.Context, blockroot phase0.Root) (*v1all.BeaconBlockHeader, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.BeaconBlockHeadersProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get beacon block headers not supported")
 	}
 
-	result, err := provider.BeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
+	result, err := provider.AgnosticBeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
 		Block: fmt.Sprintf("0x%x", blockroot),
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -320,13 +322,13 @@ func (bc *BeaconClient) GetBlockHeaderByBlockroot(ctx context.Context, blockroot
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetBlockHeaderBySlot(ctx context.Context, slot phase0.Slot) (*v1.BeaconBlockHeader, error) {
+func (bc *BeaconClient) GetBlockHeaderBySlot(ctx context.Context, slot phase0.Slot) (*v1all.BeaconBlockHeader, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.BeaconBlockHeadersProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get beacon block headers not supported")
 	}
 
-	result, err := provider.BeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
+	result, err := provider.AgnosticBeaconBlockHeader(ctx, &api.BeaconBlockHeaderOpts{
 		Block: fmt.Sprintf("%d", slot),
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -339,13 +341,13 @@ func (bc *BeaconClient) GetBlockHeaderBySlot(ctx context.Context, slot phase0.Sl
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetExecutionPayloadByBlockroot(ctx context.Context, blockroot phase0.Root) (*spec.VersionedSignedExecutionPayloadEnvelope, error) {
+func (bc *BeaconClient) GetExecutionPayloadByBlockroot(ctx context.Context, blockroot phase0.Root) (*all.SignedExecutionPayloadEnvelope, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.ExecutionPayloadProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get execution payload not supported")
 	}
 
-	result, err := provider.SignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{
+	result, err := provider.AgnosticSignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{
 		Block: fmt.Sprintf("0x%x", blockroot),
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -362,13 +364,13 @@ func (bc *BeaconClient) GetExecutionPayloadByBlockroot(ctx context.Context, bloc
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot phase0.Root) (*spec.VersionedSignedBeaconBlock, error) {
+func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot phase0.Root) (*all.SignedBeaconBlock, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.SignedBeaconBlockProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get signed beacon block not supported")
 	}
 
-	result, err := provider.SignedBeaconBlock(ctx, &api.SignedBeaconBlockOpts{
+	result, err := provider.AgnosticSignedBeaconBlock(ctx, &api.SignedBeaconBlockOpts{
 		Block: fmt.Sprintf("0x%x", blockroot),
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -385,13 +387,13 @@ func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot p
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetState(ctx context.Context, stateRef string) (*spec.VersionedBeaconState, error) {
+func (bc *BeaconClient) GetState(ctx context.Context, stateRef string) (*all.BeaconState, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.BeaconStateProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get beacon state not supported")
 	}
 
-	result, err := provider.BeaconState(ctx, &api.BeaconStateOpts{
+	result, err := provider.AgnosticBeaconState(ctx, &api.BeaconStateOpts{
 		State: stateRef,
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -404,13 +406,13 @@ func (bc *BeaconClient) GetState(ctx context.Context, stateRef string) (*spec.Ve
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetStateValidators(ctx context.Context, stateRef string) (map[phase0.ValidatorIndex]*v1.Validator, error) {
+func (bc *BeaconClient) GetStateValidators(ctx context.Context, stateRef string) (map[phase0.ValidatorIndex]*v1all.Validator, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.ValidatorsProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get validators not supported")
 	}
 
-	result, err := provider.Validators(ctx, &api.ValidatorsOpts{
+	result, err := provider.AgnosticValidators(ctx, &api.ValidatorsOpts{
 		State: stateRef,
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -516,12 +518,13 @@ func (bc *BeaconClient) SubmitVoluntaryExits(ctx context.Context, exit *phase0.S
 // so a node on an earlier fork does not serve it.
 var ErrPreElectraSlashing = errors.New("attester slashing predates the versioned pool endpoint")
 
-// SubmitAttesterSlashing submits a versioned attester slashing through
-// go-eth2-client's V2 pool endpoint (/eth/v2/beacon/pool/attester_slashings).
-// The client library derives the Eth-Consensus-Version header from the
-// slashing's version. The V1 endpoint was deprecated in the electra release of
+// SubmitAttesterSlashing submits an attester slashing through go-eth2-client's
+// V2 pool endpoint (/eth/v2/beacon/pool/attester_slashings). The client library
+// has no fork-agnostic submitter for it, so the slashing is converted to its
+// versioned form here; the library derives the Eth-Consensus-Version header
+// from that version. The V1 endpoint was deprecated in the electra release of
 // the beacon APIs and removed from the spec (ethereum/beacon-APIs#549).
-func (bc *BeaconClient) SubmitAttesterSlashing(ctx context.Context, slashing *spec.VersionedAttesterSlashing) error {
+func (bc *BeaconClient) SubmitAttesterSlashing(ctx context.Context, slashing *all.AttesterSlashing) error {
 	if slashing.Version < spec.DataVersionElectra {
 		return fmt.Errorf("%w: fork is %v", ErrPreElectraSlashing, slashing.Version)
 	}
@@ -531,18 +534,26 @@ func (bc *BeaconClient) SubmitAttesterSlashing(ctx context.Context, slashing *sp
 		return fmt.Errorf("submit attester slashing not supported")
 	}
 
+	versioned, err := slashing.ToVersioned()
+	if err != nil {
+		return fmt.Errorf("failed converting attester slashing: %w", err)
+	}
+
 	return submitter.SubmitAttesterSlashingV2(ctx, &api.SubmitAttesterSlashingOpts{
-		AttesterSlashing: slashing,
+		AttesterSlashing: versioned,
 	})
 }
 
-func (bc *BeaconClient) SubmitProposerSlashing(ctx context.Context, slashing *phase0.ProposerSlashing) error {
-	err := bc.postJSON(ctx, fmt.Sprintf("%s/eth/v1/beacon/pool/proposer_slashings", bc.endpoint), slashing, nil)
-	if err != nil {
-		return err
+// SubmitProposerSlashing submits a proposer slashing in the layout of its fork.
+func (bc *BeaconClient) SubmitProposerSlashing(ctx context.Context, slashing *all.ProposerSlashing) error {
+	submitter, isOk := bc.clientSvc.(eth2client.ProposalSlashingSubmitter)
+	if !isOk {
+		return fmt.Errorf("submit proposer slashing not supported")
 	}
 
-	return nil
+	return submitter.SubmitAgnosticProposalSlashing(ctx, &api.SubmitAgnosticProposalSlashingOpts{
+		ProposerSlashing: slashing,
+	})
 }
 
 type apiAttestationData struct {

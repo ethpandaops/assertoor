@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
@@ -15,13 +15,13 @@ type Block struct {
 	Slot         phase0.Slot
 	headerMutex  sync.Mutex
 	headerChan   chan bool
-	header       *phase0.SignedBeaconBlockHeader
+	header       *all.SignedBeaconBlockHeader
 	blockMutex   sync.Mutex
 	blockChan    chan bool
-	block        *spec.VersionedSignedBeaconBlock
+	block        *all.SignedBeaconBlock
 	payloadMutex sync.Mutex
 	payloadChan  chan bool
-	payload      *spec.VersionedSignedExecutionPayloadEnvelope
+	payload      *all.SignedExecutionPayloadEnvelope
 	seenMutex    sync.RWMutex
 	seenMap      map[uint16]*Client
 }
@@ -50,11 +50,11 @@ func (block *Block) SetSeenBy(client *Client) {
 	block.seenMap[client.clientIdx] = client
 }
 
-func (block *Block) GetHeader() *phase0.SignedBeaconBlockHeader {
+func (block *Block) GetHeader() *all.SignedBeaconBlockHeader {
 	return block.header
 }
 
-func (block *Block) AwaitHeader(ctx context.Context, timeout time.Duration) *phase0.SignedBeaconBlockHeader {
+func (block *Block) AwaitHeader(ctx context.Context, timeout time.Duration) *all.SignedBeaconBlockHeader {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -68,11 +68,11 @@ func (block *Block) AwaitHeader(ctx context.Context, timeout time.Duration) *pha
 	return block.header
 }
 
-func (block *Block) GetBlock() *spec.VersionedSignedBeaconBlock {
+func (block *Block) GetBlock() *all.SignedBeaconBlock {
 	return block.block
 }
 
-func (block *Block) AwaitBlock(ctx context.Context, timeout time.Duration) *spec.VersionedSignedBeaconBlock {
+func (block *Block) AwaitBlock(ctx context.Context, timeout time.Duration) *all.SignedBeaconBlock {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -94,11 +94,11 @@ func (block *Block) GetParentRoot() *phase0.Root {
 	return &block.header.Message.ParentRoot
 }
 
-func (block *Block) SetHeader(header *phase0.SignedBeaconBlockHeader) {
+func (block *Block) SetHeader(header *all.SignedBeaconBlockHeader) {
 	block.header = header
 }
 
-func (block *Block) EnsureHeader(loadHeader func() (*phase0.SignedBeaconBlockHeader, error)) error {
+func (block *Block) EnsureHeader(loadHeader func() (*all.SignedBeaconBlockHeader, error)) error {
 	if block.header != nil {
 		return nil
 	}
@@ -125,7 +125,7 @@ func (block *Block) EnsureHeader(loadHeader func() (*phase0.SignedBeaconBlockHea
 	return nil
 }
 
-func (block *Block) EnsureBlock(loadBlock func() (*spec.VersionedSignedBeaconBlock, error)) (bool, error) {
+func (block *Block) EnsureBlock(loadBlock func() (*all.SignedBeaconBlock, error)) (bool, error) {
 	if block.block != nil {
 		return false, nil
 	}
@@ -153,12 +153,12 @@ func (block *Block) EnsureBlock(loadBlock func() (*spec.VersionedSignedBeaconBlo
 }
 
 // GetPayload returns the execution payload envelope if available.
-func (block *Block) GetPayload() *spec.VersionedSignedExecutionPayloadEnvelope {
+func (block *Block) GetPayload() *all.SignedExecutionPayloadEnvelope {
 	return block.payload
 }
 
 // AwaitPayload waits for the execution payload envelope to become available.
-func (block *Block) AwaitPayload(ctx context.Context, timeout time.Duration) *spec.VersionedSignedExecutionPayloadEnvelope {
+func (block *Block) AwaitPayload(ctx context.Context, timeout time.Duration) *all.SignedExecutionPayloadEnvelope {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -173,7 +173,7 @@ func (block *Block) AwaitPayload(ctx context.Context, timeout time.Duration) *sp
 }
 
 // EnsurePayload loads and sets the execution payload envelope if not already set.
-func (block *Block) EnsurePayload(loadPayload func() (*spec.VersionedSignedExecutionPayloadEnvelope, error)) (bool, error) {
+func (block *Block) EnsurePayload(loadPayload func() (*all.SignedExecutionPayloadEnvelope, error)) (bool, error) {
 	if block.payload != nil {
 		return false, nil
 	}

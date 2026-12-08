@@ -139,7 +139,7 @@ func (t *Task) Execute(ctx context.Context) error {
 		dutiesOut = append(dutiesOut, map[string]any{
 			"slot":            slot,
 			"validator_index": idx,
-			"pubkey":          fmt.Sprintf("%#x", d.PubKey),
+			"pubkey":          d.PubKey.String(),
 		})
 
 		if firstFutureSlot == 0 && slot > headSlot {

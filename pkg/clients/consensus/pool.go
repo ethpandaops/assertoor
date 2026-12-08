@@ -7,11 +7,18 @@ import (
 	"time"
 
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
+
+// stateRequestTimeout bounds each attempt to load the head state from a client.
+// The validator and builder set caches hold their lock while loading, so a
+// stalled client must not block their callers for the full http timeout.
+const stateRequestTimeout = 60 * time.Second
 
 type SchedulerMode uint8
 
@@ -71,8 +78,8 @@ func (pool *Pool) GetBlockCache() *BlockCache {
 	return pool.blockCache
 }
 
-func (pool *Pool) GetValidatorSet() map[phase0.ValidatorIndex]*v1.Validator {
-	return pool.blockCache.getCachedValidatorSet(func() map[phase0.ValidatorIndex]*v1.Validator {
+func (pool *Pool) GetValidatorSet() map[phase0.ValidatorIndex]*v1all.Validator {
+	return pool.blockCache.getCachedValidatorSet(func() map[phase0.ValidatorIndex]*v1all.Validator {
 		clients := pool.getReadyEndpointsWithFallback()
 		if len(clients) == 0 {
 			pool.logger.Errorf("could not load validator set: no ready client")
@@ -80,7 +87,11 @@ func (pool *Pool) GetValidatorSet() map[phase0.ValidatorIndex]*v1.Validator {
 		}
 
 		for _, client := range clients {
-			valset, err := client.GetRPCClient().GetStateValidators(client.clientCtx, "head")
+			ctx, cancel := context.WithTimeout(client.clientCtx, stateRequestTimeout)
+			valset, err := client.GetRPCClient().GetStateValidators(ctx, "head")
+
+			cancel()
+
 			if err == nil {
 				return valset
 			}
@@ -100,12 +111,16 @@ func (pool *Pool) GetBuilderSet() []*BuilderInfo {
 			return nil
 		}
 
-		var state *spec.VersionedBeaconState
+		var state *all.BeaconState
 
 		for _, client := range clients {
 			var err error
 
-			state, err = client.GetRPCClient().GetState(client.clientCtx, "head")
+			ctx, cancel := context.WithTimeout(client.clientCtx, stateRequestTimeout)
+			state, err = client.GetRPCClient().GetState(ctx, "head")
+
+			cancel()
+
 			if err == nil {
 				break
 			}
@@ -121,17 +136,11 @@ func (pool *Pool) GetBuilderSet() []*BuilderInfo {
 			return nil
 		}
 
-		stateBuilders, err := state.Builders()
-		if err != nil {
-			pool.logger.Errorf("could not load builders from beacon state: %v", err)
-			return nil
-		}
-
 		// Update validator set cache from the same state
 		pool.updateValidatorSetFromState(state)
 
-		builders := make([]*BuilderInfo, len(stateBuilders))
-		for i, b := range stateBuilders {
+		builders := make([]*BuilderInfo, len(state.Builders))
+		for i, b := range state.Builders {
 			builders[i] = &BuilderInfo{
 				Index:   gloas.BuilderIndex(i),
 				Builder: b,
@@ -142,19 +151,8 @@ func (pool *Pool) GetBuilderSet() []*BuilderInfo {
 	})
 }
 
-func (pool *Pool) updateValidatorSetFromState(state *spec.VersionedBeaconState) {
-	validators, err := state.Validators()
-	if err != nil || len(validators) == 0 {
-		return
-	}
-
-	balances, err := state.ValidatorBalances()
-	if err != nil {
-		return
-	}
-
-	currentSlot, err := state.Slot()
-	if err != nil {
+func (pool *Pool) updateValidatorSetFromState(state *all.BeaconState) {
+	if len(state.Validators) == 0 {
 		return
 	}
 
@@ -163,18 +161,18 @@ func (pool *Pool) updateValidatorSetFromState(state *spec.VersionedBeaconState) 
 		return
 	}
 
-	currentEpoch := phase0.Epoch(uint64(currentSlot) / specs.SlotsPerEpoch)
+	currentEpoch := phase0.Epoch(uint64(state.Slot) / specs.SlotsPerEpoch)
 
-	valset := make(map[phase0.ValidatorIndex]*v1.Validator, len(validators))
-	for i, val := range validators {
+	valset := make(map[phase0.ValidatorIndex]*v1all.Validator, len(state.Validators))
+	for i, val := range state.Validators {
 		idx := phase0.ValidatorIndex(i)
 
 		balance := phase0.Gwei(0)
-		if i < len(balances) {
-			balance = balances[i]
+		if i < len(state.Balances) {
+			balance = state.Balances[i]
 		}
 
-		valset[idx] = &v1.Validator{
+		valset[idx] = &v1all.Validator{
 			Index:     idx,
 			Balance:   balance,
 			Status:    computeValidatorStatus(val, currentEpoch),
@@ -185,7 +183,7 @@ func (pool *Pool) updateValidatorSetFromState(state *spec.VersionedBeaconState) 
 	pool.blockCache.SetValidatorSet(valset)
 }
 
-func computeValidatorStatus(val *phase0.Validator, epoch phase0.Epoch) v1.ValidatorState {
+func computeValidatorStatus(val *all.Validator, epoch phase0.Epoch) v1.ValidatorState {
 	farFuture := phase0.Epoch(0xFFFFFFFFFFFFFFFF)
 
 	if val.ActivationEligibilityEpoch == farFuture {

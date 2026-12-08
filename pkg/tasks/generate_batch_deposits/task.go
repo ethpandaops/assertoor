@@ -22,6 +22,7 @@ import (
 	batchcontract "github.com/ethpandaops/assertoor/pkg/tasks/generate_batch_deposits/batch_contract"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -795,38 +796,29 @@ func (t *Task) scanBlockForDeposits(ctx context.Context, block *consensus.Block,
 		return
 	}
 
-	if deposits, err := blockData.Deposits(); err == nil {
-		for _, deposit := range deposits {
-			pubkeyStr := deposit.Data.PublicKey.String()
-			if pending[pubkeyStr] {
-				delete(pending, pubkeyStr)
-
-				*included++
-			}
-		}
-	}
-
-	if blockData.Version >= spec.DataVersionGloas {
-		payload := block.AwaitPayload(ctx, 2*time.Second)
-		if payload != nil {
-			payloadData := consensus.GetPayloadEnvelope(payload)
-			if payloadData != nil && payloadData.ExecutionRequests != nil {
-				for _, depositReq := range payloadData.ExecutionRequests.Deposits {
-					pubkeyStr := depositReq.Pubkey.String()
-					if pending[pubkeyStr] {
-						delete(pending, pubkeyStr)
-
-						*included++
-					}
-				}
-			}
-		}
-
+	body, err := consensus.GetBlockBody(blockData)
+	if err != nil {
 		return
 	}
 
-	execRequests, err := blockData.ExecutionRequests()
-	if err != nil || execRequests == nil {
+	for _, deposit := range body.Deposits {
+		pubkeyStr := deposit.Data.PublicKey.String()
+		if pending[pubkeyStr] {
+			delete(pending, pubkeyStr)
+
+			*included++
+		}
+	}
+
+	// From gloas onwards the execution requests are part of the separate
+	// execution payload envelope.
+	var payload *all.SignedExecutionPayloadEnvelope
+	if blockData.Version >= spec.DataVersionGloas {
+		payload = block.AwaitPayload(ctx, 2*time.Second)
+	}
+
+	execRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
 		return
 	}
 

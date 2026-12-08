@@ -13,6 +13,7 @@ import (
 
 	"github.com/ethpandaops/ethwallclock"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/mashingan/smapping"
 	"github.com/sirupsen/logrus"
@@ -38,7 +39,7 @@ type BlockCache struct {
 
 	valsetMutex sync.Mutex
 	valsetEpoch phase0.Epoch
-	valsetMap   map[phase0.ValidatorIndex]*v1.Validator
+	valsetMap   map[phase0.ValidatorIndex]*v1all.Validator
 
 	builderMutex sync.Mutex
 	builderEpoch phase0.Epoch
@@ -255,7 +256,7 @@ func (cache *BlockCache) GetFinalizedCheckpoint() (phase0.Epoch, phase0.Root) {
 	return cache.finalizedEpoch, cache.finalizedRoot
 }
 
-func (cache *BlockCache) getCachedValidatorSet(loadFn func() map[phase0.ValidatorIndex]*v1.Validator) map[phase0.ValidatorIndex]*v1.Validator {
+func (cache *BlockCache) getCachedValidatorSet(loadFn func() map[phase0.ValidatorIndex]*v1all.Validator) map[phase0.ValidatorIndex]*v1all.Validator {
 	wallclock := cache.GetWallclock()
 
 	cache.valsetMutex.Lock()
@@ -442,7 +443,7 @@ func (cache *BlockCache) SetBuilderSet(builders []*BuilderInfo) {
 	cache.builderEpoch = epoch
 }
 
-func (cache *BlockCache) SetValidatorSet(valset map[phase0.ValidatorIndex]*v1.Validator) {
+func (cache *BlockCache) SetValidatorSet(valset map[phase0.ValidatorIndex]*v1all.Validator) {
 	wallclock := cache.GetWallclock()
 
 	cache.valsetMutex.Lock()

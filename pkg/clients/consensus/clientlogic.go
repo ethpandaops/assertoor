@@ -10,6 +10,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus/rpc"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
@@ -250,7 +251,7 @@ func (client *Client) processPayloadEvent(evt *v1.ExecutionPayloadEvent) error {
 		return nil
 	}
 
-	loaded, err := cachedBlock.EnsurePayload(func() (*spec.VersionedSignedExecutionPayloadEnvelope, error) {
+	loaded, err := cachedBlock.EnsurePayload(func() (*all.SignedExecutionPayloadEnvelope, error) {
 		ctx, cancel := context.WithTimeout(client.clientCtx, 10*time.Second)
 		defer cancel()
 
@@ -301,7 +302,7 @@ func (client *Client) pollClientHead() error {
 	return client.setFinalizedHead(finalityCheckpoint.Finalized.Epoch, finalityCheckpoint.Finalized.Root)
 }
 
-func (client *Client) processBlock(root phase0.Root, slot phase0.Slot, header *phase0.SignedBeaconBlockHeader, source string) (*Block, error) {
+func (client *Client) processBlock(root phase0.Root, slot phase0.Slot, header *all.SignedBeaconBlockHeader, source string) (*Block, error) {
 	cachedBlock, isNewBlock := client.pool.blockCache.AddBlock(root, slot)
 	if cachedBlock == nil {
 		return nil, fmt.Errorf("could not add block to cache %v [0x%x]", slot, root)
@@ -315,7 +316,7 @@ func (client *Client) processBlock(root phase0.Root, slot phase0.Slot, header *p
 		client.logger.Debugf("received known cl block %v [0x%x] %v", slot, root, source)
 	}
 
-	err := cachedBlock.EnsureHeader(func() (*phase0.SignedBeaconBlockHeader, error) {
+	err := cachedBlock.EnsureHeader(func() (*all.SignedBeaconBlockHeader, error) {
 		if header != nil {
 			return header, nil
 		}
@@ -334,7 +335,7 @@ func (client *Client) processBlock(root phase0.Root, slot phase0.Slot, header *p
 		return nil, err
 	}
 
-	loaded, err := cachedBlock.EnsureBlock(func() (*spec.VersionedSignedBeaconBlock, error) {
+	loaded, err := cachedBlock.EnsureBlock(func() (*all.SignedBeaconBlock, error) {
 		ctx, cancel := context.WithTimeout(client.clientCtx, 10*time.Second)
 		defer cancel()
 
@@ -379,7 +380,7 @@ func (client *Client) setHead(block *Block) {
 }
 
 func (client *Client) loadBlockPayload(cachedBlock *Block) {
-	loaded, err := cachedBlock.EnsurePayload(func() (*spec.VersionedSignedExecutionPayloadEnvelope, error) {
+	loaded, err := cachedBlock.EnsurePayload(func() (*all.SignedExecutionPayloadEnvelope, error) {
 		ctx, cancel := context.WithTimeout(client.clientCtx, 10*time.Second)
 		defer cancel()
 

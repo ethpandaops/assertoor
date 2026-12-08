@@ -12,7 +12,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
-	"github.com/ethpandaops/go-eth2-client/spec"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	hbls "github.com/herumi/bls-eth-go-binary/bls"
@@ -222,34 +222,36 @@ func (t *Task) awaitInclusion(ctx context.Context, pendingValidators map[phase0.
 				continue
 			}
 
-			// Check attester slashings
-			attSlashings, err := blockData.AttesterSlashings()
-			if err == nil {
-				for i := range attSlashings {
-					t.checkAttesterSlashing(&attSlashings[i], pendingValidators, &includedCount, totalCount, block.Slot)
-				}
+			body, err := consensus.GetBlockBody(blockData)
+			if err != nil {
+				continue
 			}
 
-			// Check proposer slashings
-			propSlashings, err := blockData.ProposerSlashings()
-			if err == nil {
-				for _, slashing := range propSlashings {
-					if !pendingValidators[slashing.SignedHeader1.Message.ProposerIndex] {
-						continue
-					}
+			for _, slashing := range body.AttesterSlashings {
+				t.checkAttesterSlashing(slashing, pendingValidators, &includedCount, totalCount, block.Slot)
+			}
 
-					delete(pendingValidators, slashing.SignedHeader1.Message.ProposerIndex)
-
-					includedCount++
-
-					t.ctx.Outputs.SetVar("includedSlashings", includedCount)
-					t.logger.Infof("Proposer slashing for validator %d included in block %d (%d/%d)",
-						slashing.SignedHeader1.Message.ProposerIndex, block.Slot, includedCount, totalCount)
-
-					inclusionProgress := float64(includedCount) / float64(totalCount) * 50
-					t.ctx.ReportProgress(50+inclusionProgress,
-						fmt.Sprintf("Awaiting inclusion: %d/%d slashings included", includedCount, totalCount))
+			for _, slashing := range body.ProposerSlashings {
+				if slashing.SignedHeader1 == nil || slashing.SignedHeader1.Message == nil {
+					continue
 				}
+
+				proposerIndex := slashing.SignedHeader1.Message.ProposerIndex
+				if !pendingValidators[proposerIndex] {
+					continue
+				}
+
+				delete(pendingValidators, proposerIndex)
+
+				includedCount++
+
+				t.ctx.Outputs.SetVar("includedSlashings", includedCount)
+				t.logger.Infof("Proposer slashing for validator %d included in block %d (%d/%d)",
+					proposerIndex, block.Slot, includedCount, totalCount)
+
+				inclusionProgress := float64(includedCount) / float64(totalCount) * 50
+				t.ctx.ReportProgress(50+inclusionProgress,
+					fmt.Sprintf("Awaiting inclusion: %d/%d slashings included", includedCount, totalCount))
 			}
 		}
 	}
@@ -260,20 +262,13 @@ func (t *Task) awaitInclusion(ctx context.Context, pendingValidators map[phase0.
 	return nil
 }
 
-func (t *Task) checkAttesterSlashing(slashing *spec.VersionedAttesterSlashing, pendingValidators map[phase0.ValidatorIndex]bool, includedCount *int, totalCount int, slot phase0.Slot) {
-	att1, err1 := slashing.Attestation1()
-	att2, err2 := slashing.Attestation2()
-
-	if err1 != nil || err2 != nil {
+func (t *Task) checkAttesterSlashing(slashing *all.AttesterSlashing, pendingValidators map[phase0.ValidatorIndex]bool, includedCount *int, totalCount int, slot phase0.Slot) {
+	if slashing.Attestation1 == nil || slashing.Attestation2 == nil {
 		return
 	}
 
-	att1Indices, err1 := att1.AttestingIndices()
-	att2Indices, err2 := att2.AttestingIndices()
-
-	if err1 != nil || err2 != nil {
-		return
-	}
+	att1Indices := slashing.Attestation1.AttestingIndices
+	att2Indices := slashing.Attestation2.AttestingIndices
 
 	// Create a map from att1 indices for faster lookup
 	att1Map := make(map[uint64]bool, len(att1Indices))
@@ -329,11 +324,11 @@ func (t *Task) generateSlashing(ctx context.Context, accountIdx uint64, forkStat
 		return 0, fmt.Errorf("failed generating validator key %v: %w", validatorKeyPath, err)
 	}
 
-	var validator *v1.Validator
+	var validator *v1all.Validator
 
 	validatorPubkey := validatorPrivkey.PublicKey().Marshal()
 	for _, val := range t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool().GetValidatorSet() {
-		if bytes.Equal(val.Validator.PublicKey[:], validatorPubkey) {
+		if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
 			validator = val
 			break
 		}
@@ -347,9 +342,9 @@ func (t *Task) generateSlashing(ctx context.Context, accountIdx uint64, forkStat
 		return 0, fmt.Errorf("validator %v is not active", validator.Index)
 	}
 
-	var attesterSlashing *spec.VersionedAttesterSlashing
+	var attesterSlashing *all.AttesterSlashing
 
-	var proposerSlashing *phase0.ProposerSlashing
+	var proposerSlashing *all.ProposerSlashing
 
 	switch t.config.SlashingType {
 	case "attester", "surround_attester":
@@ -411,7 +406,7 @@ func (t *Task) mnemonicToSeed(mnemonic string) (seed []byte, err error) {
 	return bip39.NewSeed(mnemonic, ""), nil
 }
 
-func (t *Task) generateSurroundAttesterSlashing(validatorIndex uint64, validatorKey *e2types.BLSPrivateKey, forkState *phase0.Fork) (*spec.VersionedAttesterSlashing, error) {
+func (t *Task) generateSurroundAttesterSlashing(validatorIndex uint64, validatorKey *e2types.BLSPrivateKey, forkState *phase0.Fork) (*all.AttesterSlashing, error) {
 	// surround attester slashing case:
 	// different target, different source
 	// source1 < source 2
@@ -494,12 +489,11 @@ func (t *Task) generateSurroundAttesterSlashing(validatorIndex uint64, validator
 	signingRoot2 := common.ComputeSigningRoot(msgRoot2, dom)
 	sig2 := secKey.SignHash(signingRoot2[:])
 
-	// all.AttesterSlashing is fork-agnostic: ToVersioned selects the arm the
-	// fork requires, and go-eth2-client derives the Eth-Consensus-Version
-	// header from the same version. No fork-specific types here.
+	// all.AttesterSlashing is fork-agnostic: its version selects the layout
+	// the fork requires when it is submitted.
 	version := specs.DataVersionAtSlot(phase0.Slot(slot1))
 
-	return (&all.AttesterSlashing{
+	return &all.AttesterSlashing{
 		Version: version,
 		Attestation1: &all.IndexedAttestation{
 			Version:          version,
@@ -513,10 +507,10 @@ func (t *Task) generateSurroundAttesterSlashing(validatorIndex uint64, validator
 			Data:             attestationData2,
 			Signature:        phase0.BLSSignature(sig2.Serialize()),
 		},
-	}).ToVersioned()
+	}, nil
 }
 
-func (t *Task) generateProposerSlashing(validatorIndex uint64, validatorKey *e2types.BLSPrivateKey, forkState *phase0.Fork) (*phase0.ProposerSlashing, error) {
+func (t *Task) generateProposerSlashing(validatorIndex uint64, validatorKey *e2types.BLSPrivateKey, forkState *phase0.Fork) (*all.ProposerSlashing, error) {
 	clPool := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool()
 	genesis := clPool.GetBlockCache().GetGenesis()
 
@@ -562,16 +556,22 @@ func (t *Task) generateProposerSlashing(validatorIndex uint64, validatorKey *e2t
 	signingRoot2 := common.ComputeSigningRoot(msgRoot2, dom)
 	sig2 := secKey.SignHash(signingRoot2[:])
 
-	header1 := &phase0.SignedBeaconBlockHeader{
-		Message:   headerData1,
-		Signature: phase0.BLSSignature(sig1.Serialize()),
-	}
-	header2 := &phase0.SignedBeaconBlockHeader{
-		Message:   headerData2,
-		Signature: phase0.BLSSignature(sig2.Serialize()),
+	specs := clPool.GetBlockCache().GetSpecs()
+	if specs == nil {
+		return nil, errors.New("chain specs not available")
 	}
 
-	return &phase0.ProposerSlashing{
+	// The agnostic signature field is sized for the largest fork; a BLS
+	// signature occupies its leading bytes.
+	version := specs.DataVersionAtSlot(headerData1.Slot)
+	header1 := &all.SignedBeaconBlockHeader{Version: version, Message: headerData1}
+	header2 := &all.SignedBeaconBlockHeader{Version: version, Message: headerData2}
+
+	copy(header1.Signature[:], sig1.Serialize())
+	copy(header2.Signature[:], sig2.Serialize())
+
+	return &all.ProposerSlashing{
+		Version:       version,
 		SignedHeader1: header1,
 		SignedHeader2: header2,
 	}, nil

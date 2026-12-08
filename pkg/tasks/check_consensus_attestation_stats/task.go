@@ -531,14 +531,14 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 
 			isNextEpoch := slot-firstSlot >= specs.SlotsPerEpoch
 
-			attestationsVersioned, err := blockBody.Attestations()
+			body, err := consensus.GetBlockBody(blockBody)
 			if err != nil {
 				continue
 			}
 
-			for attIdx, att := range attestationsVersioned {
-				attData, err1 := att.Data()
-				if err1 != nil {
+			for _, att := range body.Attestations {
+				attData := att.Data
+				if attData == nil {
 					continue
 				}
 
@@ -546,10 +546,7 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 					continue
 				}
 
-				attAggregationBits, err := att.AggregationBits()
-				if err != nil {
-					continue
-				}
+				attAggregationBits := att.AggregationBits
 
 				voteAmount := uint64(0)
 				voteCount := uint64(0)
@@ -557,16 +554,10 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 				if att.Version >= spec.DataVersionElectra {
 					// EIP-7549 changes the attestation aggregation
 					// there can now be attestations from all committees aggregated into a single attestation aggregate
-					committeeBits, err := att.CommitteeBits()
-					if err != nil {
-						t.logger.Debugf("aggregateEpochVotes slot %v failed, can't get committeeBits for attestation %v: %v", slot, attIdx, err)
-						continue
-					}
-
 					// committeeBits is a bitfield.Bitvector64, whose BitAt only works at
 					// the mainnet 8-byte size; under smaller presets it is shorter, so we
 					// test the bits length-agnostically (see committeeBitSet).
-					committeeBitsBytes := []byte(committeeBits)
+					committeeBitsBytes := []byte(att.CommitteeBits)
 
 					aggregationBitsOffset := uint64(0)
 

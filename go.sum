@@ -85,8 +85,8 @@ github.com/ethereum/go-ethereum v1.17.10 h1:b3WO+xux3pItpm13kqT5Xddv01zOxBFZxQgk
 github.com/ethereum/go-ethereum v1.17.10/go.mod h1:7ruvgGPsxGXtaSFJQKkSGwbKghz8V/G1xuDVY8NqQQM=
 github.com/ethpandaops/ethwallclock v0.5.0 h1:UZmH3uKHZTZczMGz0ZMTIHTY5q5vNkczfo7eZgOGn5o=
 github.com/ethpandaops/ethwallclock v0.5.0/go.mod h1:y0Cu+mhGLlem19vnAV2x0hpFS5KZ7oOi2SWYayv9l24=
-github.com/ethpandaops/go-eth2-client v0.1.13-0.20261203213124-97971362f693 h1:cJX+XOPZYAGJ5FtdDHQVVmxidmddWLvz9aesSyVeZyQ=
-github.com/ethpandaops/go-eth2-client v0.1.13-0.20261203213124-97971362f693/go.mod h1:dySpjP7mJmCPROZDh9YG3weyFioPBBjFtSxfLRa5A9M=
+github.com/ethpandaops/go-eth2-client v0.1.13-0.20261208020219-ae2d83548e1d h1:o4d3QUpeNj5ga2fABp8kTWIUcoqFa9+6B8NzCvsI1c4=
+github.com/ethpandaops/go-eth2-client v0.1.13-0.20261208020219-ae2d83548e1d/go.mod h1:dySpjP7mJmCPROZDh9YG3weyFioPBBjFtSxfLRa5A9M=
 github.com/ethpandaops/service-authenticatoor v0.0.4 h1:IMR0mY83k3avkd+4fhV9BySH7VaXqWeuu6GNzy8tomI=
 github.com/ethpandaops/service-authenticatoor v0.0.4/go.mod h1:2hlX9Pa8ZqONblij7SsccxisgXHoU3ak2sBAgyxp9lg=
 github.com/ethpandaops/spamoor v1.2.4 h1:TWcBlBdVvM0KkyLva/NsCiFAwco+YMhN3sB6GiCZo2c=

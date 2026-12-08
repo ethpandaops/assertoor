@@ -282,7 +282,7 @@ func (t *Task) initValidatorKeys() error {
 
 		// Find this validator in the validator set
 		for valIdx, val := range validators {
-			if bytes.Equal(val.Validator.PublicKey[:], validatorPubkey) {
+			if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
 				if val.Status != v1.ValidatorStateActiveOngoing && val.Status != v1.ValidatorStateActiveExiting {
 					t.logger.Debugf("validator %d is not active (status: %s), skipping", valIdx, val.Status)
 					continue

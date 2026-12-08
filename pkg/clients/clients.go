@@ -154,31 +154,28 @@ func (pool *ClientPool) notifyELBlockFromBeaconBlock(poolClient *PoolClient, blo
 		return
 	}
 
-	hash, err := versionedBlock.ExecutionBlockHash()
+	payload, err := consensus.GetExecutionPayload(versionedBlock, nil)
 	if err != nil {
 		pool.logger.Warnf("cl/el block notification failed: %s (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
 		return
 	}
 
-	number, err := versionedBlock.ExecutionBlockNumber()
-	if err != nil {
-		pool.logger.Warnf("cl/el block notification failed: %s (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
-		return
-	}
-
-	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(hash), number)
+	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(payload.BlockHash), payload.BlockNumber)
 }
 
 func (pool *ClientPool) notifyELBlockFromPayload(poolClient *PoolClient, block *consensus.Block) {
-	payloadData := consensus.GetPayloadEnvelope(block.GetPayload())
-	if payloadData == nil || payloadData.Payload == nil {
+	envelope := block.GetPayload()
+	if envelope == nil {
 		return
 	}
 
-	hash := common.Hash(payloadData.Payload.BlockHash)
-	number := payloadData.Payload.BlockNumber
+	payload, err := consensus.GetExecutionPayload(block.GetBlock(), envelope)
+	if err != nil {
+		pool.logger.Warnf("cl/el payload notification failed: %v (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
+		return
+	}
 
-	poolClient.ExecutionClient.NotifyNewBlock(hash, number)
+	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(payload.BlockHash), payload.BlockNumber)
 }
 
 func (pool *ClientPool) GetConsensusPool() *consensus.Pool {

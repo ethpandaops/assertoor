@@ -14,27 +14,20 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
-// attesterSlashing builds a versioned slashing the same way generate_slashings
-// does, so this test covers that construction too.
-func attesterSlashing(t *testing.T, version spec.DataVersion) *spec.VersionedAttesterSlashing {
-	t.Helper()
-
+// attesterSlashing builds a slashing the same way generate_slashings does, so
+// this test covers that construction too.
+func attesterSlashing(version spec.DataVersion) *all.AttesterSlashing {
 	attestation := &all.IndexedAttestation{
 		Version:          version,
 		AttestingIndices: []uint64{42},
 		Data:             &phase0.AttestationData{Slot: 640, Source: &phase0.Checkpoint{}, Target: &phase0.Checkpoint{}},
 	}
 
-	versioned, err := (&all.AttesterSlashing{
+	return &all.AttesterSlashing{
 		Version:      version,
 		Attestation1: attestation,
 		Attestation2: attestation,
-	}).ToVersioned()
-	if err != nil {
-		t.Fatalf("failed building %v attester slashing: %v", version, err)
 	}
-
-	return versioned
 }
 
 // TestSubmitAttesterSlashing asserts that slashing submission goes through
@@ -93,7 +86,7 @@ func TestSubmitAttesterSlashing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			postCount, gotPath, gotHeader, gotBody = 0, "", "", nil
 
-			err := client.SubmitAttesterSlashing(ctx, attesterSlashing(t, test.version))
+			err := client.SubmitAttesterSlashing(ctx, attesterSlashing(test.version))
 
 			if test.wantHeader == "" {
 				if !errors.Is(err, ErrPreElectraSlashing) {
@@ -136,5 +129,82 @@ func TestSubmitAttesterSlashing(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSubmitProposerSlashing asserts that a proposer slashing is submitted in
+// the layout of its fork: the Eth-Consensus-Version header follows the
+// slashing's version and a pre-pq header signature is a 96-byte BLS signature,
+// even though the agnostic container holds it in a field sized for pq.
+func TestSubmitProposerSlashing(t *testing.T) {
+	var (
+		gotHeader string
+		gotBody   []byte
+	)
+
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		switch r.URL.Path {
+		case "/eth/v1/node/version":
+			_, _ = w.Write([]byte(`{"data":{"version":"test"}}`))
+		case "/eth/v1/node/syncing":
+			_, _ = w.Write([]byte(`{"data":{"is_syncing":false,"is_optimistic":false,"el_offline":false,"head_slot":"640","sync_distance":"0"}}`))
+		case "/eth/v1/beacon/pool/proposer_slashings":
+			gotHeader = r.Header.Get("Eth-Consensus-Version")
+			gotBody, _ = io.ReadAll(r.Body)
+		default:
+			w.WriteHeader(nethttp.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client, err := NewBeaconClient("test", srv.URL, nil)
+	if err != nil {
+		t.Fatalf("failed creating beacon client: %v", err)
+	}
+
+	if err = client.Initialize(ctx); err != nil {
+		t.Fatalf("failed initializing beacon client: %v", err)
+	}
+
+	header := &all.SignedBeaconBlockHeader{
+		Version: spec.DataVersionFulu,
+		Message: &phase0.BeaconBlockHeader{Slot: 640, ProposerIndex: 42},
+	}
+	for i := range phase0.SignatureLength {
+		header.Signature[i] = 0xab
+	}
+
+	err = client.SubmitProposerSlashing(ctx, &all.ProposerSlashing{
+		Version:       spec.DataVersionFulu,
+		SignedHeader1: header,
+		SignedHeader2: header,
+	})
+	if err != nil {
+		t.Fatalf("failed submitting proposer slashing: %v", err)
+	}
+
+	if gotHeader != "fulu" {
+		t.Errorf("Eth-Consensus-Version = %q, want %q", gotHeader, "fulu")
+	}
+
+	var body struct {
+		SignedHeader1 struct {
+			Message   json.RawMessage `json:"message"`
+			Signature string          `json:"signature"`
+		} `json:"signed_header_1"`
+	}
+	if err := json.Unmarshal(gotBody, &body); err != nil {
+		t.Fatalf("failed parsing submitted body: %v", err)
+	}
+
+	if len(body.SignedHeader1.Message) == 0 {
+		t.Errorf("submitted body has no header message: %s", gotBody)
+	}
+
+	if want := 2 + 2*phase0.SignatureLength; len(body.SignedHeader1.Signature) != want {
+		t.Errorf("signature length = %d, want %d", len(body.SignedHeader1.Signature), want)
 	}
 }

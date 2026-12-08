@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
 	"github.com/sirupsen/logrus"
@@ -157,18 +158,19 @@ func (t *Task) runBuilderStatusCheck(_ context.Context) bool {
 
 	for _, info := range builderSet {
 		builder := info.Builder
+		builderPubkey := consensus.PubkeyBytes(&builder.PublicKey, builder.Version)
 
 		if t.config.BuilderIndex != nil && uint64(info.Index) != *t.config.BuilderIndex {
 			continue
 		}
 
-		if t.config.BuilderPubKey != "" && !bytes.Equal(pubkey, builder.PublicKey[:]) {
+		if t.config.BuilderPubKey != "" && !bytes.Equal(pubkey, builderPubkey) {
 			continue
 		}
 
 		// Found a matching builder
 		t.logger.Infof("builder found: index %v, pubkey 0x%x, balance %v, deposit_epoch %v, withdrawable_epoch %v",
-			info.Index, builder.PublicKey[:], builder.Balance, builder.DepositEpoch, builder.WithdrawableEpoch)
+			info.Index, builderPubkey, builder.Balance, builder.DepositEpoch, builder.WithdrawableEpoch)
 
 		if body, err := vars.GeneralizeData(builder); err == nil {
 			t.ctx.Outputs.SetVar("builder", body)
@@ -177,7 +179,7 @@ func (t *Task) runBuilderStatusCheck(_ context.Context) bool {
 		}
 
 		t.ctx.Outputs.SetVar("builderIndex", uint64(info.Index))
-		t.ctx.Outputs.SetVar("pubkey", fmt.Sprintf("0x%x", builder.PublicKey[:]))
+		t.ctx.Outputs.SetVar("pubkey", fmt.Sprintf("0x%x", builderPubkey))
 
 		// FAR_FUTURE_EPOCH sentinel value
 		farFutureEpoch := uint64(0xFFFFFFFFFFFFFFFF)
