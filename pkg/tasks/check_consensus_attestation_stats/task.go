@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
@@ -199,6 +200,9 @@ func (t *Task) Execute(ctx context.Context) error {
 	}
 }
 
+// committeeRequestTimeout bounds each attempt to load an epoch's committees.
+const committeeRequestTimeout = 10 * time.Second
+
 func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 	consensusPool := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool()
 	specs := consensusPool.GetBlockCache().GetSpecs()
@@ -220,25 +224,77 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 		return
 	}
 
-	parentStateRoot := parentBlock.GetHeader().Message.StateRoot
+	t.loadEpochDuties(ctx, currentBlockEpoch, parentBlock, block.GetSeenBy())
+}
 
-	if t.attesterDutyMap[currentBlockEpoch] == nil {
-		t.attesterDutyMap[currentBlockEpoch] = map[phase0.Root]*attesterDuties{}
-	} else if t.attesterDutyMap[currentBlockEpoch][parentBlock.Root] != nil {
+// loadEpochDuties loads the attester duties of epoch from the state of its
+// dependent block (the last block before the epoch) into attesterDutyMap.
+func (t *Task) loadEpochDuties(ctx context.Context, epoch uint64, dependentBlock *consensus.Block, seenBy []*consensus.Client) {
+	consensusPool := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool()
+
+	if dependentBlock.GetHeader() == nil {
 		return
 	}
 
-	t.logger.Infof("loading epoch %v duties (dependent: %v)", currentBlockEpoch, parentBlock.Root.String())
+	parentStateRoot := dependentBlock.GetHeader().Message.StateRoot
+
+	if t.attesterDutyMap[epoch] == nil {
+		t.attesterDutyMap[epoch] = map[phase0.Root]*attesterDuties{}
+	} else if t.attesterDutyMap[epoch][dependentBlock.Root] != nil {
+		return
+	}
+
+	t.logger.Infof("loading epoch %v duties (dependent: %v)", epoch, dependentBlock.Root.String())
 
 	validators := consensusPool.GetValidatorSet()
 	if validators == nil {
-		t.logger.Warnf("could not load validators", currentBlockEpoch, parentStateRoot.String())
+		t.logger.Warnf("could not load validators for epoch %v", epoch)
 		return
 	}
 
-	committees, err := block.GetSeenBy()[0].GetRPCClient().GetCommitteeDuties(ctx, parentStateRoot.String(), currentBlockEpoch)
-	if err != nil {
-		t.logger.Warnf("could not load epoch %v committees", currentBlockEpoch, parentStateRoot.String())
+	// Not every client serves non-finalized states (silver only serves the
+	// finalized one), so try the clients that have seen the block first and
+	// then the other ready clients, which may not have reported the block yet.
+	// Each attempt is bounded, as this runs in the block event loop.
+	candidates := seenBy
+
+	for _, client := range consensusPool.GetAllEndpoints() {
+		if consensusPool.IsClientReady(client) {
+			candidates = append(candidates, client)
+		}
+	}
+
+	var (
+		committees []*v1.BeaconCommittee
+		loaded     bool
+	)
+
+	triedClients := map[*consensus.Client]bool{}
+
+	for _, client := range candidates {
+		if triedClients[client] {
+			continue
+		}
+
+		triedClients[client] = true
+
+		reqCtx, cancel := context.WithTimeout(ctx, committeeRequestTimeout)
+
+		var err error
+
+		committees, err = client.GetRPCClient().GetCommitteeDuties(reqCtx, parentStateRoot.String(), epoch)
+
+		cancel()
+
+		if err == nil {
+			loaded = true
+			break
+		}
+
+		t.logger.Warnf("could not load epoch %v committees for state %v from %v: %v", epoch, parentStateRoot.String(), client.GetName(), err)
+	}
+
+	if !loaded {
 		return
 	}
 
@@ -251,7 +307,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 			continue
 		}
 
-		if uint64(validator.Validator.ActivationEpoch) <= currentBlockEpoch && currentBlockEpoch < uint64(validator.Validator.ExitEpoch) {
+		if uint64(validator.Validator.ActivationEpoch) <= epoch && epoch < uint64(validator.Validator.ExitEpoch) {
 			attesterDuties.validatorCount++
 			attesterDuties.validatorBalance += uint64(validator.Validator.EffectiveBalance)
 		}
@@ -275,7 +331,7 @@ func (t *Task) processBlock(ctx context.Context, block *consensus.Block) {
 		}
 	}
 
-	t.attesterDutyMap[currentBlockEpoch][parentBlock.Root] = attesterDuties
+	t.attesterDutyMap[epoch][dependentBlock.Root] = attesterDuties
 }
 
 func (t *Task) matchesValidator(index uint64) bool {
@@ -465,18 +521,31 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 			votes.headRoot = block.Root
 
 			if !isOk {
-				votes.dependentRoot = *parentRoot
-
-				votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
-				if votes.attesterDuties == nil {
-					t.logger.Warnf("cannot find attestor duties for epoch %v / root %v", epoch, votes.dependentRoot.String())
+				// The parent is inside the epoch when an earlier block of the epoch
+				// was skipped, so resolve the epoch's dependent and target blocks
+				// from the chain instead of using the parent.
+				dependentRoot, targetRoot, found := epochBoundaryRoots(consensusBlockCache, block.Root, phase0.Slot(firstSlot))
+				if !found {
+					t.logger.Warnf("cannot find dependent block for epoch %v / head %v", epoch, block.Root.String())
 					continue
 				}
 
-				if slot == firstSlot {
-					votes.targetRoot = block.Root
-				} else {
-					votes.targetRoot = *parentRoot
+				votes.dependentRoot = dependentRoot
+				votes.targetRoot = targetRoot
+
+				votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
+				if votes.attesterDuties == nil {
+					// Loading at the epoch boundary can fail when the beacon node has
+					// not indexed the dependent state yet; it is available by now.
+					if dependentBlock := consensusBlockCache.GetCachedBlockByRoot(votes.dependentRoot); dependentBlock != nil {
+						t.loadEpochDuties(ctx, epoch, dependentBlock, block.GetSeenBy())
+						votes.attesterDuties = t.attesterDutyMap[epoch][votes.dependentRoot]
+					}
+				}
+
+				if votes.attesterDuties == nil {
+					t.logger.Warnf("cannot find attestor duties for epoch %v / root %v", epoch, votes.dependentRoot.String())
+					continue
 				}
 			} else if allHeads[*parentRoot] {
 				delete(allHeads, *parentRoot)
@@ -487,14 +556,14 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 
 			isNextEpoch := slot-firstSlot >= specs.SlotsPerEpoch
 
-			attestationsVersioned, err := blockBody.Attestations()
+			body, err := consensus.GetBlockBody(blockBody)
 			if err != nil {
 				continue
 			}
 
-			for attIdx, att := range attestationsVersioned {
-				attData, err1 := att.Data()
-				if err1 != nil {
+			for _, att := range body.Attestations {
+				attData := att.Data
+				if attData == nil {
 					continue
 				}
 
@@ -502,10 +571,7 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 					continue
 				}
 
-				attAggregationBits, err := att.AggregationBits()
-				if err != nil {
-					continue
-				}
+				attAggregationBits := att.AggregationBits
 
 				voteAmount := uint64(0)
 				voteCount := uint64(0)
@@ -513,16 +579,10 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 				if att.Version >= spec.DataVersionElectra {
 					// EIP-7549 changes the attestation aggregation
 					// there can now be attestations from all committees aggregated into a single attestation aggregate
-					committeeBits, err := att.CommitteeBits()
-					if err != nil {
-						t.logger.Debugf("aggregateEpochVotes slot %v failed, can't get committeeBits for attestation %v: %v", slot, attIdx, err)
-						continue
-					}
-
 					// committeeBits is a bitfield.Bitvector64, whose BitAt only works at
 					// the mainnet 8-byte size; under smaller presets it is shorter, so we
 					// test the bits length-agnostically (see committeeBitSet).
-					committeeBitsBytes := []byte(committeeBits)
+					committeeBitsBytes := []byte(att.CommitteeBits)
 
 					aggregationBitsOffset := uint64(0)
 
@@ -553,7 +613,11 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 					}
 				}
 
-				if bytes.Equal(attData.BeaconBlockRoot[:], parentRoot[:]) {
+				// A head vote matches the latest block at or before the attested slot.
+				// That is the parent only when the attestation is included one slot
+				// later; PQ needs at least two (MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+				headRoot, found := ancestorRootAtSlot(consensusBlockCache, *parentRoot, attData.Slot)
+				if found && bytes.Equal(attData.BeaconBlockRoot[:], headRoot[:]) {
 					if isNextEpoch {
 						votes.nextEpoch.headVoteCount += voteCount
 						votes.nextEpoch.headVoteAmount += voteAmount
@@ -582,6 +646,43 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 	t.logger.Debugf("aggregated epoch %v votes in %v", epoch, time.Since(t1))
 
 	return votes
+}
+
+// epochBoundaryRoots returns the dependent block of the epoch starting at
+// firstSlot (the latest block before it), whose state holds the epoch's
+// duties, and the epoch's target block (the latest block at or before
+// firstSlot), both on the chain of headRoot.
+func epochBoundaryRoots(cache *consensus.BlockCache, headRoot phase0.Root, firstSlot phase0.Slot) (dependentRoot, targetRoot phase0.Root, found bool) {
+	targetRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot)
+	if !found || firstSlot == 0 {
+		return targetRoot, targetRoot, found
+	}
+
+	dependentRoot, found = ancestorRootAtSlot(cache, headRoot, firstSlot-1)
+
+	return dependentRoot, targetRoot, found
+}
+
+// ancestorRootAtSlot walks back from root to the latest cached block at or
+// before slot and returns its root.
+func ancestorRootAtSlot(cache *consensus.BlockCache, root phase0.Root, slot phase0.Slot) (phase0.Root, bool) {
+	for {
+		block := cache.GetCachedBlockByRoot(root)
+		if block == nil {
+			return phase0.Root{}, false
+		}
+
+		if block.Slot <= slot {
+			return root, true
+		}
+
+		parentRoot := block.GetParentRoot()
+		if parentRoot == nil {
+			return phase0.Root{}, false
+		}
+
+		root = *parentRoot
+	}
 }
 
 // committeeBitSet reports whether the committee-th bit is set in b.

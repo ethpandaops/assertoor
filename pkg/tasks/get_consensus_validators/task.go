@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
 	"github.com/sirupsen/logrus"
@@ -215,7 +216,7 @@ func (t *Task) Execute(_ context.Context) error {
 		// Create validator info
 		validatorInfo := ValidatorInfo{
 			Index:                 uint64(validatorIndex),
-			Pubkey:                fmt.Sprintf("0x%x", validator.Validator.PublicKey),
+			Pubkey:                consensus.ValidatorPubkeyString(validator.Validator),
 			Balance:               uint64(validator.Balance),
 			Status:                validator.Status.String(),
 			EffectiveBalance:      uint64(validator.Validator.EffectiveBalance),

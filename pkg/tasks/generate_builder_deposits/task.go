@@ -358,8 +358,10 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 			// separate execution payload envelope.
 			if blockData.Version >= spec.DataVersionGloas {
 				payload := block.AwaitPayload(ctx, 2*time.Second)
-				if payload != nil && payload.Gloas != nil && payload.Gloas.Message.ExecutionRequests != nil {
-					for _, depositReq := range payload.Gloas.Message.ExecutionRequests.BuilderDeposits {
+
+				execRequests, err := consensus.GetExecutionRequests(blockData, payload)
+				if err == nil {
+					for _, depositReq := range execRequests.BuilderDeposits {
 						pubkeyStr := depositReq.Pubkey.String()
 						if pendingPubkeys[pubkeyStr] {
 							delete(pendingPubkeys, pubkeyStr)
@@ -415,7 +417,8 @@ func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, on
 	var existingBuilder *consensus.BuilderInfo
 
 	for i := range builderSet {
-		if bytes.Equal(builderSet[i].Builder.PublicKey[:], builderPubkey) {
+		builder := builderSet[i].Builder
+		if bytes.Equal(consensus.PubkeyBytes(&builder.PublicKey, builder.Version), builderPubkey) {
 			existingBuilder = builderSet[i]
 			break
 		}

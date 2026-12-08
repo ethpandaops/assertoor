@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
@@ -188,7 +189,7 @@ func (t *Task) runValidatorStatusCheck() bool {
 			continue
 		}
 
-		if t.config.ValidatorPubKey != "" && !bytes.Equal(pubkey, validator.Validator.PublicKey[:]) {
+		if t.config.ValidatorPubKey != "" && !bytes.Equal(pubkey, consensus.ValidatorPubkey(validator.Validator)) {
 			continue
 		}
 
@@ -219,10 +220,10 @@ func (t *Task) runValidatorStatusCheck() bool {
 			}
 		}
 
-		t.ctx.Outputs.SetVar("pubkey", fmt.Sprintf("0x%x", validator.Validator.PublicKey[:]))
+		t.ctx.Outputs.SetVar("pubkey", consensus.ValidatorPubkeyString(validator.Validator))
 
 		if t.config.ValidatorPubKeyResultVar != "" {
-			t.ctx.Vars.SetVar(t.config.ValidatorPubKeyResultVar, fmt.Sprintf("0x%x", validator.Validator.PublicKey[:]))
+			t.ctx.Vars.SetVar(t.config.ValidatorPubKeyResultVar, consensus.ValidatorPubkeyString(validator.Validator))
 		}
 
 		if len(t.config.ValidatorStatus) > 0 {

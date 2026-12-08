@@ -21,6 +21,7 @@ func TestDataVersionAtSlot(t *testing.T) {
 		FuluForkEpoch:      6,
 		GloasForkEpoch:     7,
 		HezeForkEpoch:      8,
+		PqForkEpoch:        9,
 		SlotsPerEpoch:      32,
 	}
 
@@ -35,6 +36,7 @@ func TestDataVersionAtSlot(t *testing.T) {
 		FuluForkEpoch:      FarFutureEpoch,
 		GloasForkEpoch:     FarFutureEpoch,
 		HezeForkEpoch:      FarFutureEpoch,
+		PqForkEpoch:        FarFutureEpoch,
 		SlotsPerEpoch:      32,
 	}
 
@@ -54,7 +56,9 @@ func TestDataVersionAtSlot(t *testing.T) {
 		{name: "Fulu", spec: scheduled, slot: 6 * 32, expected: spec.DataVersionFulu},
 		{name: "Gloas", spec: scheduled, slot: 7 * 32, expected: spec.DataVersionGloas},
 		{name: "Heze", spec: scheduled, slot: 8 * 32, expected: spec.DataVersionHeze},
-		{name: "HezeStaysAtHead", spec: scheduled, slot: 500 * 32, expected: spec.DataVersionHeze},
+		{name: "HezeUntilPQ", spec: scheduled, slot: 9*32 - 1, expected: spec.DataVersionHeze},
+		{name: "PQ", spec: scheduled, slot: 9 * 32, expected: spec.DataVersionPQ},
+		{name: "PQStaysAtHead", spec: scheduled, slot: 500 * 32, expected: spec.DataVersionPQ},
 
 		// A fork epoch of 0 means genesis, not "unscheduled".
 		{name: "GenesisElectra", spec: electraOnly, slot: 0, expected: spec.DataVersionElectra},

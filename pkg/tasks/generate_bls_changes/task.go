@@ -12,7 +12,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/capella"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	hbls "github.com/herumi/bls-eth-go-binary/bls"
@@ -258,13 +258,13 @@ func (t *Task) awaitInclusion(ctx context.Context, pendingValidators map[phase0.
 				continue
 			}
 
-			blsChanges, err := blockData.BLSToExecutionChanges()
+			body, err := consensus.GetBlockBody(blockData)
 			if err != nil {
 				t.logger.Warnf("could not get BLS changes from block %v: %v", block.Slot, err)
 				continue
 			}
 
-			for _, blsChange := range blsChanges {
+			for _, blsChange := range body.BLSToExecutionChanges {
 				if !pendingValidators[blsChange.Message.ValidatorIndex] {
 					continue
 				}
@@ -302,14 +302,14 @@ func (t *Task) generateBlsChange(ctx context.Context, accountIdx uint64) (any, p
 
 	validatorSet := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool().GetValidatorSet()
 
-	var validator *v1.Validator
+	var validator *v1all.Validator
 
 	validatorPubkey := validatorPrivkey.PublicKey().Marshal()
 
 	t.logger.Debugf("generated validator pubkey %v: 0x%x", validatorKeyPath, validatorPubkey)
 
 	for _, val := range validatorSet {
-		if bytes.Equal(val.Validator.PublicKey[:], validatorPubkey) {
+		if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
 			validator = val
 			break
 		}

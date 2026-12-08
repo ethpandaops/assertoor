@@ -10,7 +10,7 @@ import (
 
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	hbls "github.com/herumi/bls-eth-go-binary/bls"
 	"github.com/protolambda/zrnt/eth2/beacon/common"
@@ -227,13 +227,13 @@ func (t *Task) awaitInclusion(ctx context.Context, pendingValidators map[phase0.
 				continue
 			}
 
-			exits, err := blockData.VoluntaryExits()
+			body, err := consensus.GetBlockBody(blockData)
 			if err != nil {
 				t.logger.Warnf("could not get voluntary exits from block %v: %v", block.Slot, err)
 				continue
 			}
 
-			for _, exit := range exits {
+			for _, exit := range body.VoluntaryExits {
 				if !pendingValidators[exit.Message.ValidatorIndex] {
 					continue
 				}
@@ -290,10 +290,10 @@ func (t *Task) generateVoluntaryExit(ctx context.Context, accountIdx uint64, for
 	// Note: builder exits are no longer voluntary exits as of EIP-8282 (Gloas) — they are
 	// submitted as execution-layer requests to the builder exit contract. Use the
 	// generate_builder_exits task for builders.
-	var validator *v1.Validator
+	var validator *v1all.Validator
 
 	for _, val := range t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool().GetValidatorSet() {
-		if bytes.Equal(val.Validator.PublicKey[:], validatorPubkey) {
+		if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
 			validator = val
 			break
 		}

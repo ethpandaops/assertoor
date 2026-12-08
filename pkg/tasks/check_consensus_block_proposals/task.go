@@ -14,8 +14,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
 	"github.com/ethpandaops/go-eth2-client/spec"
-	"github.com/ethpandaops/go-eth2-client/spec/capella"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/juliangruber/go-intersect"
 	"github.com/sirupsen/logrus"
@@ -201,7 +200,7 @@ func (t *Task) setMatchingBlocksOutput(blocks []*consensus.Block) {
 			t.logger.Warnf("Failed encoding block #%v header for matchingBlockHeaders output: %v", block.Slot, err)
 		}
 
-		if body, err := vars.GeneralizeData(consensus.GetBlockBody(block.GetBlock())); err == nil {
+		if body, err := vars.GeneralizeData(block.GetBlock()); err == nil {
 			blockBody = body
 		} else {
 			t.logger.Warnf("Failed encoding block #%v header for matchingBlockHeaders output: %v", block.Slot, err)
@@ -251,18 +250,22 @@ func (t *Task) checkBlock(ctx context.Context, block *consensus.Block) bool {
 		return false
 	}
 
+	// The checks below read the block body directly.
+	if _, err := consensus.GetBlockBody(blockData); err != nil {
+		t.logger.Warnf("incomplete block data for block %v [0x%x]: %v", block.Slot, block.Root, err)
+		return false
+	}
+
 	// For gloas+ blocks, load payload if any payload-dependent checks are configured
-	var payload *gloas.SignedExecutionPayloadEnvelope
+	var payload *all.SignedExecutionPayloadEnvelope
 
 	isGloas := blockData.Version >= spec.DataVersionGloas
 	if isGloas && t.needsPayload() {
-		payloadEnvelope := block.AwaitPayload(ctx, t.getPayloadTimeout())
-		if payloadEnvelope == nil {
+		payload = block.AwaitPayload(ctx, t.getPayloadTimeout())
+		if payload == nil {
 			t.logger.Warnf("could not fetch payload for gloas block %v [0x%x]", block.Slot, block.Root)
 			return false
 		}
-
-		payload = payloadEnvelope.Gloas
 	}
 
 	// check validator name
@@ -358,12 +361,8 @@ func (t *Task) checkBlock(ctx context.Context, block *consensus.Block) bool {
 	return true
 }
 
-func (t *Task) checkBlockGraffiti(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	graffiti, err := blockData.Graffiti()
-	if err != nil {
-		t.logger.Warnf("could not get graffiti for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockGraffiti(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	graffiti := blockData.Message.Body.Graffiti
 
 	matched, err := regexp.MatchString(t.config.GraffitiPattern, string(graffiti[:]))
 	if err != nil {
@@ -379,12 +378,8 @@ func (t *Task) checkBlockGraffiti(block *consensus.Block, blockData *spec.Versio
 	return true
 }
 
-func (t *Task) checkBlockValidatorName(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	proposerIndex, err := blockData.ProposerIndex()
-	if err != nil {
-		t.logger.Warnf("could not get proposer index for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockValidatorName(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	proposerIndex := blockData.Message.ProposerIndex
 
 	validatorName := t.ctx.Scheduler.GetServices().ValidatorNames().GetValidatorName(uint64(proposerIndex))
 
@@ -402,21 +397,14 @@ func (t *Task) checkBlockValidatorName(block *consensus.Block, blockData *spec.V
 	return true
 }
 
-func (t *Task) checkBlockExtraData(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	var extraData []byte
-
-	var err error
-
-	if blockData.Version >= spec.DataVersionGloas {
-		extraData, err = consensus.GetPayloadExtraData(payload)
-	} else {
-		extraData, err = consensus.GetExecutionExtraData(blockData)
-	}
-
+func (t *Task) checkBlockExtraData(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionPayload, err := consensus.GetExecutionPayload(blockData, payload)
 	if err != nil {
 		t.logger.Warnf("could not get extra data for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
+
+	extraData := executionPayload.ExtraData
 
 	matched, err := regexp.MatchString(t.config.ExtraDataPattern, string(extraData))
 	if err != nil {
@@ -432,12 +420,8 @@ func (t *Task) checkBlockExtraData(block *consensus.Block, blockData *spec.Versi
 	return true
 }
 
-func (t *Task) checkBlockAttestations(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	attestations, err := blockData.Attestations()
-	if err != nil {
-		t.logger.Warnf("could not get attestations for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockAttestations(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	attestations := blockData.Message.Body.Attestations
 
 	if len(attestations) < t.config.MinAttestationCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough attestations (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinAttestationCount, len(attestations))
@@ -447,12 +431,8 @@ func (t *Task) checkBlockAttestations(block *consensus.Block, blockData *spec.Ve
 	return true
 }
 
-func (t *Task) checkBlockDeposits(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	deposits, err := blockData.Deposits()
-	if err != nil {
-		t.logger.Warnf("could not get deposits for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockDeposits(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	deposits := blockData.Message.Body.Deposits
 
 	if len(deposits) < t.config.MinDepositCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough deposits (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinDepositCount, len(deposits))
@@ -480,12 +460,8 @@ func (t *Task) checkBlockDeposits(block *consensus.Block, blockData *spec.Versio
 	return true
 }
 
-func (t *Task) checkBlockExits(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	exits, err := blockData.VoluntaryExits()
-	if err != nil {
-		t.logger.Warnf("could not get voluntary exits for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockExits(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	exits := blockData.Message.Body.VoluntaryExits
 
 	if len(exits) < t.config.MinExitCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough exits (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinExitCount, len(exits))
@@ -508,7 +484,7 @@ func (t *Task) checkBlockExits(block *consensus.Block, blockData *spec.Versioned
 					continue
 				}
 
-				if validator.Validator.PublicKey.String() == pubkey {
+				if consensus.ValidatorPubkeyString(validator.Validator) == pubkey {
 					found = true
 					break
 				}
@@ -524,18 +500,10 @@ func (t *Task) checkBlockExits(block *consensus.Block, blockData *spec.Versioned
 	return true
 }
 
-func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	attSlashingsVersioned, err := blockData.AttesterSlashings()
-	if err != nil {
-		t.logger.Warnf("could not get attester slashings for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	attSlashingsVersioned := blockData.Message.Body.AttesterSlashings
 
-	propSlashings, err := blockData.ProposerSlashings()
-	if err != nil {
-		t.logger.Warnf("could not get attester slashings for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+	propSlashings := blockData.Message.Body.ProposerSlashings
 
 	slashingCount := len(attSlashingsVersioned) + len(propSlashings)
 	if slashingCount < t.config.MinSlashingCount {
@@ -555,21 +523,11 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *spec.Versi
 
 			if !found && (expectedSlashing.SlashingType == "" || expectedSlashing.SlashingType == "attester") {
 				for _, slashing := range attSlashingsVersioned {
-					att1, err1 := slashing.Attestation1()
-					att2, err2 := slashing.Attestation2()
-
-					if err1 != nil || err2 != nil {
+					if slashing.Attestation1 == nil || slashing.Attestation2 == nil {
 						continue
 					}
 
-					att1indices, err1 := att1.AttestingIndices()
-					att2indices, err2 := att2.AttestingIndices()
-
-					if err1 != nil || err2 != nil {
-						continue
-					}
-
-					inter := intersect.Simple(att1indices, att2indices)
+					inter := intersect.Simple(slashing.Attestation1.AttestingIndices, slashing.Attestation2.AttestingIndices)
 					for _, j := range inter {
 						valIdx, ok := j.(uint64)
 						if !ok {
@@ -581,7 +539,7 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *spec.Versi
 							continue
 						}
 
-						if validator.Validator.PublicKey.String() == expectedSlashing.PublicKey {
+						if consensus.ValidatorPubkeyString(validator.Validator) == expectedSlashing.PublicKey {
 							found = true
 							break
 						}
@@ -595,12 +553,16 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *spec.Versi
 
 			if !found && (expectedSlashing.SlashingType == "" || expectedSlashing.SlashingType == "proposer") {
 				for _, slashing := range propSlashings {
+					if slashing.SignedHeader1 == nil || slashing.SignedHeader1.Message == nil {
+						continue
+					}
+
 					validator := validatorSet[slashing.SignedHeader1.Message.ProposerIndex]
 					if validator == nil {
 						continue
 					}
 
-					if validator.Validator.PublicKey.String() == expectedSlashing.PublicKey {
+					if consensus.ValidatorPubkeyString(validator.Validator) == expectedSlashing.PublicKey {
 						found = true
 						break
 					}
@@ -617,12 +579,8 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *spec.Versi
 	return true
 }
 
-func (t *Task) checkBlockAttesterSlashings(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	attSlashings, err := blockData.AttesterSlashings()
-	if err != nil {
-		t.logger.Warnf("could not get attester slashings for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockAttesterSlashings(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	attSlashings := blockData.Message.Body.AttesterSlashings
 
 	slashingCount := len(attSlashings)
 	if slashingCount < t.config.MinAttesterSlashingCount {
@@ -633,12 +591,8 @@ func (t *Task) checkBlockAttesterSlashings(block *consensus.Block, blockData *sp
 	return true
 }
 
-func (t *Task) checkBlockProposerSlashings(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	propSlashings, err := blockData.ProposerSlashings()
-	if err != nil {
-		t.logger.Warnf("could not get attester slashings for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockProposerSlashings(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	propSlashings := blockData.Message.Body.ProposerSlashings
 
 	slashingCount := len(propSlashings)
 	if slashingCount < t.config.MinProposerSlashingCount {
@@ -649,12 +603,8 @@ func (t *Task) checkBlockProposerSlashings(block *consensus.Block, blockData *sp
 	return true
 }
 
-func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	blsChanges, err := blockData.BLSToExecutionChanges()
-	if err != nil {
-		t.logger.Warnf("could not get bls to execution changes for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return false
-	}
+func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	blsChanges := blockData.Message.Body.BLSToExecutionChanges
 
 	if len(blsChanges) < t.config.MinBlsChangeCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough bls changes (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinBlsChangeCount, len(blsChanges))
@@ -677,7 +627,7 @@ func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *spec.Vers
 					continue
 				}
 
-				if validator.Validator.PublicKey.String() == expectedBlsChange.PublicKey {
+				if consensus.ValidatorPubkeyString(validator.Validator) == expectedBlsChange.PublicKey {
 					if expectedBlsChange.Address != "" && !strings.EqualFold(expectedBlsChange.Address, blsChange.Message.ToExecutionAddress.String()) {
 						t.logger.Warnf("check failed: bls change found, but execution address does not match (have: %v, want: %v)", blsChange.Message.ToExecutionAddress.String(), expectedBlsChange.Address)
 					} else {
@@ -698,26 +648,14 @@ func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *spec.Vers
 	return true
 }
 
-func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	var withdrawals []*capella.Withdrawal
-
-	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
-			t.logger.Warnf("could not get withdrawals for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
-			return false
-		}
-
-		withdrawals = payload.Message.Payload.Withdrawals
-	} else {
-		var err error
-
-		withdrawals, err = blockData.Withdrawals()
-		if err != nil {
-			t.logger.Warnf("could not get withdrawals for block %v [0x%x]: %v", block.Slot, block.Root, err)
-			return false
-		}
+func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionPayload, err := consensus.GetExecutionPayload(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get withdrawals for block %v [0x%x]: %v", block.Slot, block.Root, err)
+		return false
 	}
 
+	withdrawals := executionPayload.Withdrawals
 	if len(withdrawals) < t.config.MinWithdrawalCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough withdrawals (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinWithdrawalCount, len(withdrawals))
 		return false
@@ -739,7 +677,7 @@ func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.Ver
 					continue
 				}
 
-				if validator.Validator.PublicKey.String() == expectedWithdrawal.PublicKey {
+				if consensus.ValidatorPubkeyString(validator.Validator) == expectedWithdrawal.PublicKey {
 					withdrawalAmount := big.NewInt(0).SetUint64(uint64(withdrawal.Amount))
 
 					switch {
@@ -769,26 +707,14 @@ func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *spec.Ver
 	return true
 }
 
-func (t *Task) checkBlockTransactions(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	var txCount int
-
-	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
-			t.logger.Warnf("could not get transactions for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
-			return false
-		}
-
-		txCount = len(payload.Message.Payload.Transactions)
-	} else {
-		transactions, err := blockData.ExecutionTransactions()
-		if err != nil {
-			t.logger.Warnf("could not get transactions for block %v [0x%x]: %v", block.Slot, block.Root, err)
-			return false
-		}
-
-		txCount = len(transactions)
+func (t *Task) checkBlockTransactions(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionPayload, err := consensus.GetExecutionPayload(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get transactions for block %v [0x%x]: %v", block.Slot, block.Root, err)
+		return false
 	}
 
+	txCount := len(executionPayload.Transactions)
 	if txCount < t.config.MinTransactionCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough transactions (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinTransactionCount, txCount)
 		return false
@@ -797,8 +723,8 @@ func (t *Task) checkBlockTransactions(block *consensus.Block, blockData *spec.Ve
 	return true
 }
 
-func (t *Task) checkBlockBlobs(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock) bool {
-	blobs, err := blockData.BlobKZGCommitments()
+func (t *Task) checkBlockBlobs(block *consensus.Block, blockData *all.SignedBeaconBlock) bool {
+	blobs, err := consensus.GetBlobKZGCommitments(blockData)
 	if err != nil {
 		t.logger.Warnf("could not get blobs for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
@@ -813,9 +739,10 @@ func (t *Task) checkBlockBlobs(block *consensus.Block, blockData *spec.Versioned
 }
 
 //nolint:dupl // structurally similar to checkBlockBuilderDepositRequests but operates on validator deposits
-func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
-	if !ok {
+func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
 
@@ -862,9 +789,10 @@ func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *spec
 	return true
 }
 
-func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
-	if !ok {
+func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
 
@@ -915,9 +843,10 @@ func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *s
 	return true
 }
 
-func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
-	if !ok {
+func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
 
@@ -971,38 +900,11 @@ func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData
 	return true
 }
 
-// getExecutionRequests returns the EIP-7685 execution requests for a block in a
-// version-agnostic way. For Gloas+ blocks the requests live in the separate
-// execution payload envelope; for Electra/Fulu they are part of the beacon block
-// body. The result is normalized to a gloas.ExecutionRequests so callers can access
-// all request types (including builder deposits/exits) uniformly.
-func (t *Task) getExecutionRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) (*gloas.ExecutionRequests, bool) {
-	if blockData.Version >= spec.DataVersionGloas {
-		if payload == nil || payload.Message == nil || payload.Message.ExecutionRequests == nil {
-			t.logger.Warnf("could not get execution requests for gloas block %v [0x%x]: no payload", block.Slot, block.Root)
-			return nil, false
-		}
-
-		return payload.Message.ExecutionRequests, true
-	}
-
-	requests, err := blockData.ExecutionRequests()
-	if err != nil || requests == nil {
-		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
-		return nil, false
-	}
-
-	return &gloas.ExecutionRequests{
-		Deposits:       requests.Deposits,
-		Withdrawals:    requests.Withdrawals,
-		Consolidations: requests.Consolidations,
-	}, true
-}
-
 //nolint:dupl // structurally similar to checkBlockDepositRequests but operates on builder deposits
-func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
-	if !ok {
+func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
 
@@ -1047,9 +949,10 @@ func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockDat
 	return true
 }
 
-func (t *Task) checkBlockBuilderExitRequests(block *consensus.Block, blockData *spec.VersionedSignedBeaconBlock, payload *gloas.SignedExecutionPayloadEnvelope) bool {
-	executionRequests, ok := t.getExecutionRequests(block, blockData, payload)
-	if !ok {
+func (t *Task) checkBlockBuilderExitRequests(block *consensus.Block, blockData *all.SignedBeaconBlock, payload *all.SignedExecutionPayloadEnvelope) bool {
+	executionRequests, err := consensus.GetExecutionRequests(blockData, payload)
+	if err != nil {
+		t.logger.Warnf("could not get execution requests for block %v [0x%x]: %v", block.Slot, block.Root, err)
 		return false
 	}
 

@@ -16,7 +16,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/types"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
@@ -298,7 +298,7 @@ func (t *Task) Execute(ctx context.Context) error {
 func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onComplete spamoor.TxCompleteFn) (*txtypes.Transaction, error) {
 	clientPool := t.ctx.Scheduler.GetServices().ClientPool()
 
-	var sourceValidator, targetValidator *v1.Validator
+	var sourceValidator, targetValidator *v1all.Validator
 
 	validatorSet := clientPool.GetConsensusPool().GetValidatorSet()
 	sourceSelector := ""
@@ -316,7 +316,7 @@ func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onC
 		sourceSelector = fmt.Sprintf("(pubkey: 0x%x)", sourceValidatorPubkey)
 
 		for _, val := range validatorSet {
-			if bytes.Equal(val.Validator.PublicKey[:], sourceValidatorPubkey) {
+			if bytes.Equal(consensus.ValidatorPubkey(val.Validator), sourceValidatorPubkey) {
 				sourceValidator = val
 				break
 			}
@@ -336,7 +336,7 @@ func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onC
 		// select by public key
 		targetPubkey := ethcommon.FromHex(t.config.TargetPublicKey)
 		for _, val := range validatorSet {
-			if bytes.Equal(val.Validator.PublicKey[:], targetPubkey) {
+			if bytes.Equal(consensus.ValidatorPubkey(val.Validator), targetPubkey) {
 				targetValidator = val
 				break
 			}
@@ -388,8 +388,11 @@ func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onC
 	t.logger.Infof("wallet: %v [nonce: %v]  %v ETH", txWallet.GetAddress().Hex(), txWallet.GetNonce(), txWallet.GetReadableBalance(18, 0, 4, false, false))
 
 	txData := make([]byte, 96)
-	copy(txData[0:48], sourceValidator.Validator.PublicKey[:])
-	copy(txData[48:], targetValidator.Validator.PublicKey[:])
+	sourcePubkey := consensus.ValidatorRequestPubkey(sourceValidator.Validator)
+	targetPubkey := consensus.ValidatorRequestPubkey(targetValidator.Validator)
+
+	copy(txData[0:48], sourcePubkey[:])
+	copy(txData[48:], targetPubkey[:])
 
 	dynFeeTx, err := txbuilder.DynFeeTx(&txbuilder.TxMetadata{
 		GasTipCap: uint256.MustFromBig(t.config.TxTipCap),

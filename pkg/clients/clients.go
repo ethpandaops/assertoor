@@ -14,7 +14,6 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/events"
 	"github.com/ethpandaops/go-eth2-client/spec"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/sirupsen/logrus"
 )
 
@@ -155,41 +154,26 @@ func (pool *ClientPool) notifyELBlockFromBeaconBlock(poolClient *PoolClient, blo
 		return
 	}
 
-	hash, err := versionedBlock.ExecutionBlockHash()
+	payload, err := consensus.GetExecutionPayload(versionedBlock, nil)
 	if err != nil {
 		pool.logger.Warnf("cl/el block notification failed: %s (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
 		return
 	}
 
-	number, err := versionedBlock.ExecutionBlockNumber()
-	if err != nil {
-		pool.logger.Warnf("cl/el block notification failed: %s (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
-		return
-	}
-
-	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(hash), number)
+	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(payload.BlockHash), payload.BlockNumber)
 }
 
 func (pool *ClientPool) notifyELBlockFromPayload(poolClient *PoolClient, block *consensus.Block) {
-	payload := block.GetPayload()
-	if payload == nil {
+	// The envelope carries the payload itself, so this does not depend on the
+	// block body, which may not be loaded yet when the payload event arrives.
+	envelope := block.GetPayload()
+	if envelope == nil || envelope.Message == nil || envelope.Message.Payload == nil {
 		return
 	}
 
-	var payloadData *gloas.SignedExecutionPayloadEnvelope
+	payload := envelope.Message.Payload
 
-	if payload.Version == spec.DataVersionGloas || payload.Version == spec.DataVersionHeze {
-		payloadData = payload.Gloas
-	}
-
-	if payloadData == nil {
-		return
-	}
-
-	hash := common.Hash(payloadData.Message.Payload.BlockHash)
-	number := payloadData.Message.Payload.BlockNumber
-
-	poolClient.ExecutionClient.NotifyNewBlock(hash, number)
+	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(payload.BlockHash), payload.BlockNumber)
 }
 
 func (pool *ClientPool) GetConsensusPool() *consensus.Pool {

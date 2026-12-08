@@ -20,8 +20,9 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/types"
-	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -371,48 +372,36 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 				continue
 			}
 
+			body, err := consensus.GetBlockBody(blockData)
+			if err != nil {
+				continue
+			}
+
 			// Check old-style deposits (pre-Electra)
-			deposits, err := blockData.Deposits()
+			for _, deposit := range body.Deposits {
+				pubkeyStr := deposit.Data.PublicKey.String()
+				if pendingPubkeys[pubkeyStr] {
+					delete(pendingPubkeys, pubkeyStr)
+
+					includedCount++
+				}
+			}
+
+			// Check EIP-6110 deposit requests. From gloas onwards the execution
+			// requests are part of the separate execution payload envelope.
+			var payload *all.SignedExecutionPayloadEnvelope
+			if blockData.Version >= spec.DataVersionGloas {
+				payload = block.AwaitPayload(ctx, 2*time.Second)
+			}
+
+			execRequests, err := consensus.GetExecutionRequests(blockData, payload)
 			if err == nil {
-				for _, deposit := range deposits {
-					pubkeyStr := deposit.Data.PublicKey.String()
+				for _, depositReq := range execRequests.Deposits {
+					pubkeyStr := depositReq.Pubkey.String()
 					if pendingPubkeys[pubkeyStr] {
 						delete(pendingPubkeys, pubkeyStr)
 
 						includedCount++
-					}
-				}
-			}
-
-			// Check EIP-6110 deposit requests from execution requests
-			if blockData.Version >= spec.DataVersionGloas {
-				// GLOAS: execution requests are in the separate payload envelope
-				payload := block.AwaitPayload(ctx, 2*time.Second)
-
-				if payload != nil {
-					payloadData := payload.Gloas
-					if payloadData != nil && payloadData.Message.ExecutionRequests != nil {
-						for _, depositReq := range payloadData.Message.ExecutionRequests.Deposits {
-							pubkeyStr := depositReq.Pubkey.String()
-							if pendingPubkeys[pubkeyStr] {
-								delete(pendingPubkeys, pubkeyStr)
-
-								includedCount++
-							}
-						}
-					}
-				}
-			} else {
-				// Electra: execution requests are in the beacon block body
-				execRequests, err := blockData.ExecutionRequests()
-				if err == nil && execRequests != nil {
-					for _, depositReq := range execRequests.Deposits {
-						pubkeyStr := depositReq.Pubkey.String()
-						if pendingPubkeys[pubkeyStr] {
-							delete(pendingPubkeys, pubkeyStr)
-
-							includedCount++
-						}
 					}
 				}
 			}
@@ -460,10 +449,10 @@ func (t *Task) generateDeposit(ctx context.Context, accountIdx uint64, onComplet
 		validatorPubkey = ethcommon.FromHex(t.config.PublicKey)
 	}
 
-	var validator *v1.Validator
+	var validator *v1all.Validator
 
 	for _, val := range validatorSet {
-		if bytes.Equal(val.Validator.PublicKey[:], validatorPubkey) {
+		if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
 			validator = val
 			break
 		}

@@ -4,84 +4,105 @@ import (
 	"errors"
 
 	"github.com/ethpandaops/go-eth2-client/spec"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/deneb"
 )
 
-func GetExecutionExtraData(v *spec.VersionedSignedBeaconBlock) ([]byte, error) {
-	switch v.Version {
-	case spec.DataVersionPhase0, spec.DataVersionAltair:
-		return nil, errors.New("no execution payload before bellatrix")
-	case spec.DataVersionBellatrix:
-		if v.Bellatrix == nil || v.Bellatrix.Message == nil || v.Bellatrix.Message.Body == nil || v.Bellatrix.Message.Body.ExecutionPayload == nil {
-			return nil, errors.New("no bellatrix block")
-		}
-
-		return v.Bellatrix.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionCapella:
-		if v.Capella == nil || v.Capella.Message == nil || v.Capella.Message.Body == nil || v.Capella.Message.Body.ExecutionPayload == nil {
-			return nil, errors.New("no capella block")
-		}
-
-		return v.Capella.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionDeneb:
-		if v.Deneb == nil || v.Deneb.Message == nil || v.Deneb.Message.Body == nil || v.Deneb.Message.Body.ExecutionPayload == nil {
-			return nil, errors.New("no deneb block")
-		}
-
-		return v.Deneb.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionElectra:
-		if v.Electra == nil || v.Electra.Message == nil || v.Electra.Message.Body == nil || v.Electra.Message.Body.ExecutionPayload == nil {
-			return nil, errors.New("no electra block")
-		}
-
-		return v.Electra.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionFulu:
-		if v.Fulu == nil || v.Fulu.Message == nil || v.Fulu.Message.Body == nil || v.Fulu.Message.Body.ExecutionPayload == nil {
-			return nil, errors.New("no fulu block")
-		}
-
-		return v.Fulu.Message.Body.ExecutionPayload.ExtraData, nil
-	case spec.DataVersionGloas, spec.DataVersionHeze:
-		return nil, errors.New("gloas extra data is in separate payload")
-	case spec.DataVersionUnknown:
-		return nil, errors.New("unknown version")
+// GetBlockBody returns the body of a block, or an error if the block is incomplete.
+func GetBlockBody(block *all.SignedBeaconBlock) (*all.BeaconBlockBody, error) {
+	if block == nil || block.Message == nil || block.Message.Body == nil {
+		return nil, errors.New("no block body")
 	}
 
-	return nil, errors.New("unsupported version")
+	return block.Message.Body, nil
 }
 
-// GetPayloadExtraData returns the extra data from a gloas execution payload envelope.
-func GetPayloadExtraData(payload *gloas.SignedExecutionPayloadEnvelope) ([]byte, error) {
-	if payload == nil || payload.Message == nil || payload.Message.Payload == nil {
-		return nil, errors.New("no payload")
+// GetExecutionPayload returns the execution payload of a block. From gloas
+// onwards it is part of the execution payload envelope, before that it is part
+// of the beacon block body.
+func GetExecutionPayload(
+	block *all.SignedBeaconBlock,
+	envelope *all.SignedExecutionPayloadEnvelope,
+) (*all.ExecutionPayload, error) {
+	if block == nil {
+		return nil, errors.New("no block")
 	}
 
-	return payload.Message.Payload.ExtraData, nil
+	if block.Version >= spec.DataVersionGloas {
+		if envelope == nil || envelope.Message == nil {
+			return nil, errors.New("no payload envelope")
+		}
+
+		if envelope.Message.Payload == nil {
+			return nil, errors.New("no execution payload in payload envelope")
+		}
+
+		return envelope.Message.Payload, nil
+	}
+
+	body, err := GetBlockBody(block)
+	if err != nil {
+		return nil, err
+	}
+
+	if body.ExecutionPayload == nil {
+		return nil, errors.New("no execution payload in block")
+	}
+
+	return body.ExecutionPayload, nil
 }
 
-func GetBlockBody(v *spec.VersionedSignedBeaconBlock) any {
-	switch v.Version {
-	case spec.DataVersionPhase0:
-		return v.Phase0
-	case spec.DataVersionAltair:
-		return v.Altair
-	case spec.DataVersionBellatrix:
-		return v.Bellatrix
-	case spec.DataVersionCapella:
-		return v.Capella
-	case spec.DataVersionDeneb:
-		return v.Deneb
-	case spec.DataVersionElectra:
-		return v.Electra
-	case spec.DataVersionFulu:
-		return v.Fulu
-	case spec.DataVersionGloas:
-		return v.Gloas
-	case spec.DataVersionHeze:
-		return v.Heze
-	case spec.DataVersionUnknown:
-		return nil
+// GetExecutionRequests returns the EIP-7685 execution requests of a block. From
+// gloas onwards they are part of the execution payload envelope, before that
+// they are part of the beacon block body.
+func GetExecutionRequests(
+	block *all.SignedBeaconBlock,
+	envelope *all.SignedExecutionPayloadEnvelope,
+) (*all.ExecutionRequests, error) {
+	if block == nil {
+		return nil, errors.New("no block")
 	}
 
-	return nil
+	if block.Version >= spec.DataVersionGloas {
+		if envelope == nil || envelope.Message == nil {
+			return nil, errors.New("no payload envelope")
+		}
+
+		if envelope.Message.ExecutionRequests == nil {
+			return nil, errors.New("no execution requests in payload envelope")
+		}
+
+		return envelope.Message.ExecutionRequests, nil
+	}
+
+	body, err := GetBlockBody(block)
+	if err != nil {
+		return nil, err
+	}
+
+	if body.ExecutionRequests == nil {
+		return nil, errors.New("no execution requests in block")
+	}
+
+	return body.ExecutionRequests, nil
+}
+
+// GetBlobKZGCommitments returns the blob KZG commitments of a block. From gloas
+// onwards they are part of the execution payload bid, before that they are part
+// of the beacon block body.
+func GetBlobKZGCommitments(block *all.SignedBeaconBlock) ([]deneb.KZGCommitment, error) {
+	body, err := GetBlockBody(block)
+	if err != nil {
+		return nil, err
+	}
+
+	if block.Version >= spec.DataVersionGloas {
+		if body.SignedExecutionPayloadBid == nil || body.SignedExecutionPayloadBid.Message == nil {
+			return nil, errors.New("no execution payload bid in block")
+		}
+
+		return body.SignedExecutionPayloadBid.Message.BlobKZGCommitments, nil
+	}
+
+	return body.BlobKZGCommitments, nil
 }

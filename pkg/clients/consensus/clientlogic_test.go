@@ -14,7 +14,9 @@ import (
 
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus/rpc"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
@@ -39,7 +41,7 @@ func TestClientTracksHeadEvents(t *testing.T) {
 		case "/eth/v1/node/version":
 			data = map[string]string{"version": "Lighthouse/test"}
 		case "/eth/v1/beacon/headers/head":
-			data = &v1.BeaconBlockHeader{Root: oldHead.Root, Canonical: true, Header: oldHead.GetHeader()}
+			data = &v1all.BeaconBlockHeader{Root: oldHead.Root, Canonical: true, Header: oldHead.GetHeader()}
 		case "/eth/v1/beacon/states/head/finality_checkpoints":
 			data = &v1.Finality{
 				PreviousJustified: &phase0.Checkpoint{},
@@ -227,14 +229,17 @@ func cacheTestBlock(t *testing.T, pool *Pool, slot phase0.Slot, root, parent pha
 	t.Helper()
 
 	block, _ := pool.blockCache.AddBlock(root, slot)
-	if err := block.EnsureHeader(func() (*phase0.SignedBeaconBlockHeader, error) {
-		return &phase0.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{Slot: slot, ParentRoot: parent}}, nil
+	if err := block.EnsureHeader(func() (*all.SignedBeaconBlockHeader, error) {
+		return &all.SignedBeaconBlockHeader{
+			Version: spec.DataVersionGloas,
+			Message: &phase0.BeaconBlockHeader{Slot: slot, ParentRoot: parent},
+		}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := block.EnsureBlock(func() (*spec.VersionedSignedBeaconBlock, error) {
-		return &spec.VersionedSignedBeaconBlock{Version: spec.DataVersionPhase0}, nil
+	if _, err := block.EnsureBlock(func() (*all.SignedBeaconBlock, error) {
+		return &all.SignedBeaconBlock{Version: spec.DataVersionPhase0}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
