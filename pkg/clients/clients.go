@@ -164,16 +164,14 @@ func (pool *ClientPool) notifyELBlockFromBeaconBlock(poolClient *PoolClient, blo
 }
 
 func (pool *ClientPool) notifyELBlockFromPayload(poolClient *PoolClient, block *consensus.Block) {
+	// The envelope carries the payload itself, so this does not depend on the
+	// block body, which may not be loaded yet when the payload event arrives.
 	envelope := block.GetPayload()
-	if envelope == nil {
+	if envelope == nil || envelope.Message == nil || envelope.Message.Payload == nil {
 		return
 	}
 
-	payload, err := consensus.GetExecutionPayload(block.GetBlock(), envelope)
-	if err != nil {
-		pool.logger.Warnf("cl/el payload notification failed: %v (client: %v, slot: %v, root: 0x%x)", err, poolClient.Config.Name, block.Slot, block.Root)
-		return
-	}
+	payload := envelope.Message.Payload
 
 	poolClient.ExecutionClient.NotifyNewBlock(common.Hash(payload.BlockHash), payload.BlockNumber)
 }

@@ -388,8 +388,11 @@ func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onC
 	t.logger.Infof("wallet: %v [nonce: %v]  %v ETH", txWallet.GetAddress().Hex(), txWallet.GetNonce(), txWallet.GetReadableBalance(18, 0, 4, false, false))
 
 	txData := make([]byte, 96)
-	copy(txData[0:48], sourceValidator.Validator.PublicKey[:])
-	copy(txData[48:], targetValidator.Validator.PublicKey[:])
+	sourcePubkey := consensus.ValidatorRequestPubkey(sourceValidator.Validator)
+	targetPubkey := consensus.ValidatorRequestPubkey(targetValidator.Validator)
+
+	copy(txData[0:48], sourcePubkey[:])
+	copy(txData[48:], targetPubkey[:])
 
 	dynFeeTx, err := txbuilder.DynFeeTx(&txbuilder.TxMetadata{
 		GasTipCap: uint256.MustFromBig(t.config.TxTipCap),

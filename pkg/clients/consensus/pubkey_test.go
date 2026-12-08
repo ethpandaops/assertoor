@@ -39,6 +39,11 @@ func TestValidatorPubkey(t *testing.T) {
 			require.Equal(t, key[:test.size], ValidatorPubkey(validator))
 			require.Len(t, ValidatorPubkeyString(validator), 2+2*test.size)
 
+			// Requests name the validator by a 48-byte key: an XMSS key sits behind 16 zero bytes.
+			requestPubkey := ValidatorRequestPubkey(validator)
+			require.Equal(t, key[:test.size], requestPubkey[48-test.size:])
+			require.Equal(t, make([]byte, 48-test.size), requestPubkey[:48-test.size])
+
 			// The validator is encoded in the layout of its fork, as the beacon API returns it.
 			encoded, err := json.Marshal(&v1all.Validator{
 				Index:     1,

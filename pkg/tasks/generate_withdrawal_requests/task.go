@@ -338,7 +338,8 @@ func (t *Task) generateWithdrawal(ctx context.Context, accountIdx uint64, onComp
 			return nil, fmt.Errorf("source validator %s not found in validator set", sourceSelector)
 		}
 
-		sourcePubkey = sourceValidator.Validator.PublicKey[:]
+		requestPubkey := consensus.ValidatorRequestPubkey(sourceValidator.Validator)
+		sourcePubkey = requestPubkey[:]
 	}
 
 	// generate withdrawal transaction
