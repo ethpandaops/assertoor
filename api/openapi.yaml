@@ -1,0 +1,2748 @@
+openapi: 3.0.3
+info:
+  title: Assertoor API
+  version: v1
+  description: >-
+    REST API of Assertoor, the Ethereum testnet testing orchestrator. It lists
+    test definitions, schedules, cancels and inspects test runs and their tasks,
+    reports client and network status, streams live events as server-sent events,
+    and, when the AI assistant is enabled, generates test YAML. The routes are
+    served when `web.api.enabled` is true; the event streams additionally need the
+    coordinator's event bus and the `/api/v1/ai/` routes need `ai.enabled`. Most
+    JSON responses use the envelope `{"status": "OK", "data": ...}`, and errors
+    use `{"status": "ERROR: <message>", "data": null}`. When `web.authProviderUrl`
+    is empty the API runs in open mode and every request is authorized. When it
+    is set, protected operations need a JWT issued by that authenticatoor in the
+    `Authorization` header (`Bearer <token>`; the bare token is accepted too),
+    bound to the request host, and some public reads return more data when a
+    valid token is sent.
+  license:
+    name: GPL-3.0
+    url: https://www.gnu.org/licenses/gpl-3.0.html
+servers:
+  - url: http://localhost:8080
+    description: Default listen address (`web.server.port` defaults to 8080 on all interfaces).
+tags:
+  - name: Test
+    description: Test definitions, their schedules and results.
+  - name: TestRun
+    description: Scheduling, inspecting, cancelling and deleting test runs.
+  - name: Task
+    description: Task descriptors (the task types tests can use).
+  - name: Client
+    description: Configured consensus and execution clients.
+  - name: Network
+    description: Network-wide status.
+  - name: Config
+    description: Build version and global configuration.
+  - name: Dashboard
+    description: Persisted dashboard layout.
+  - name: PlaybookLibrary
+    description: Published playbook library.
+  - name: Logs
+    description: Coordinator logs.
+  - name: Events
+    description: Server-sent event streams.
+  - name: AI
+    description: AI test builder (registered only when `ai.enabled` is true).
+paths:
+  /api/v1/tests:
+    get:
+      operationId: listTests
+      summary: List test definitions
+      description: >-
+        Returns every registered test definition that loaded without errors, from
+        the configuration, external test files and API registrations.
+      tags: [Test]
+      security: []
+      responses:
+        '200':
+          description: Test definitions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GetTestsResponse'
+  /api/v1/test/{testId}:
+    get:
+      operationId: getTest
+      summary: Get a test definition
+      description: >-
+        Returns one test definition. `config`, `configVars` and `vars` are only
+        filled for authorized requests (any request in open mode); without a valid
+        token `config` and `configVars` are null and `vars` is omitted.
+      tags: [Test]
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TestId'
+      responses:
+        '200':
+          description: Test definition.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/test/{testId}/yaml:
+    get:
+      operationId: getTestYaml
+      summary: Get the YAML source of a test
+      description: >-
+        Returns the YAML source of a test that has a row in the database: the
+        stored YAML (`source` is `database`) when the row has one, otherwise the
+        content loaded again from the file or URL the test came from (`source` is
+        that location). Tests without a row, such as tests defined inline in the
+        config file, return 404. Needs a token because the YAML may contain
+        sensitive configuration.
+      tags: [Test]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TestId'
+      responses:
+        '200':
+          description: YAML source.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestYamlResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test/{testId}/latest_result:
+    get:
+      operationId: getTestLatestResult
+      summary: Get the latest run result markdown of a test
+      description: >-
+        Walks the 20 most recent runs of the test (newest first) and returns the
+        first run-level result markdown (`$ASSERTOOR_TEST_RESULT`) found. By
+        default the body is the markdown with run metadata in `X-Run-*` headers,
+        or 204 when no recent run has a result (also for unknown tests). With
+        `meta=1` the response is always 200 with the JSON envelope, whose `data`
+        is null when no result exists. The JSON variant with a result is sent
+        without an explicit Content-Type, so it arrives as `text/plain;
+        charset=utf-8` with a JSON body. The markdown variant honours Range
+        requests.
+      tags: [Test]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TestId'
+        - name: meta
+          in: query
+          required: false
+          description: Set to `1` to receive the JSON envelope instead of markdown. Other values are ignored.
+          schema:
+            type: string
+            example: '1'
+      responses:
+        '200':
+          description: Result markdown, or the JSON envelope when `meta=1`.
+          headers:
+            X-Run-Id:
+              description: Run ID the markdown belongs to (markdown variant only).
+              schema:
+                type: integer
+                format: int64
+            X-Run-Status:
+              description: Status of that run (markdown variant only).
+              schema:
+                $ref: '#/components/schemas/TestStatus'
+            X-Run-Start-Time:
+              description: Run start as Unix seconds; omitted when the run has not started.
+              schema:
+                type: integer
+                format: int64
+            X-Run-Stop-Time:
+              description: Run stop as Unix seconds; omitted when the run has not stopped.
+              schema:
+                type: integer
+                format: int64
+          content:
+            text/markdown:
+              schema:
+                type: string
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: object
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/GetTestLatestResultResponse'
+            text/plain:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: object
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/GetTestLatestResultResponse'
+        '204':
+          description: No recent run of the test has a result (markdown variant only).
+  /api/v1/test/{testId}/next_run:
+    get:
+      operationId: getTestNextRun
+      summary: Get the next cron firings of a test
+      description: >-
+        Returns the next firing time of each cron expression in the test's
+        schedule and the earliest of them. `entries` is empty and `earliest` is
+        omitted when the test has no cron schedule; invalid expressions are
+        skipped.
+      tags: [Test]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TestId'
+      responses:
+        '200':
+          description: Upcoming cron firings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestNextRunResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/test/{testId}/schedule:
+    put:
+      operationId: setTestSchedule
+      summary: Replace the schedule of a test
+      description: >-
+        Replaces the schedule (startup flag, cron expressions, skipQueue) of a
+        registered test and persists it when the test has a database row. A null
+        or omitted `schedule` clears it. Cron expressions are validated first;
+        an invalid one rejects the request without changing state. Persistence
+        failures are also reported as 400.
+      tags: [Test]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutTestScheduleRequest'
+      responses:
+        '200':
+          description: Schedule saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/tests/register:
+    post:
+      operationId: registerTest
+      summary: Register a test from an inline definition
+      description: >-
+        Registers (or replaces) a test from a full test definition and stores it,
+        including its YAML source, in the database. The body is parsed as YAML
+        when Content-Type is exactly `application/yaml` and as JSON otherwise.
+        Send YAML: the task list type only implements YAML decoding, so a JSON
+        body registers the test with empty task objects (its stored YAML shows
+        `tasks: [{}]`) and scheduling that test later panics with a 500.
+      tags: [Test]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/PostTestsRegisterRequest'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostTestsRegisterRequest'
+      responses:
+        '200':
+          description: Test registered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/PostTestsRegisterResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/tests/register_external:
+    post:
+      operationId: registerExternalTest
+      summary: Register a test from an external file or URL
+      description: >-
+        Loads a test definition from a local file path or an http(s) URL readable
+        by the server, applies the optional overrides and registers (or replaces)
+        the test. The body is parsed as YAML when Content-Type is exactly
+        `application/yaml` and as JSON otherwise. Load failures and definitions
+        without id, name or tasks are reported as 500.
+      tags: [Test]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostTestsRegisterExternalRequest'
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/PostTestsRegisterExternalRequest'
+      responses:
+        '200':
+          description: Test registered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/PostTestsRegisterResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/tests/delete:
+    post:
+      operationId: deleteTests
+      summary: Delete test definitions
+      description: >-
+        Removes the given tests from the registry and the database. Per-test
+        failures are listed in `errors`; IDs that are not registered are reported
+        as deleted. The body is parsed as YAML when Content-Type is exactly
+        `application/yaml` and as JSON otherwise.
+      tags: [Test]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostTestsDeleteRequest'
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/PostTestsDeleteRequest'
+      responses:
+        '200':
+          description: Deletion results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/PostTestsDeleteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/test_runs:
+    get:
+      operationId: listTestRuns
+      summary: List test runs
+      description: Returns the 100 most recent test runs, newest first, optionally only those of one test.
+      tags: [TestRun]
+      security: []
+      parameters:
+        - name: test_id
+          in: query
+          required: false
+          description: Only return runs of this test ID.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Test runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GetTestRunsResponse'
+  /api/v1/test_runs/schedule:
+    post:
+      operationId: scheduleTestRun
+      summary: Schedule a test run
+      description: >-
+        Creates a run of a registered test, optionally with config overrides, and
+        places it in the runner queue as selected by `queue` (or the legacy
+        `skip_queue`). The body is parsed as YAML when Content-Type is exactly
+        `application/yaml` and as JSON otherwise; YAML bodies are decoded with
+        lower-cased Go field names (`testid`, `allowduplicate`, `skipqueue`)
+        because the request type has only JSON tags. Scheduling failures, such as
+        a duplicate run when `allow_duplicate` is false, are reported as 500;
+        scheduling a test that was registered with a JSON body panics, and the
+        500 body is then a plain-text panic message.
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/ScheduleTestRun'
+      responses:
+        '200':
+          $ref: '#/components/responses/TestRunScheduled'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test_run:
+    post:
+      operationId: scheduleTestRunLegacy
+      summary: Schedule a test run (legacy route)
+      description: >-
+        Legacy alias of `POST /api/v1/test_runs/schedule` with the same handler,
+        body and responses. Use `scheduleTestRun` instead.
+      deprecated: true
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      requestBody:
+        $ref: '#/components/requestBodies/ScheduleTestRun'
+      responses:
+        '200':
+          $ref: '#/components/responses/TestRunScheduled'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test_runs/delete:
+    post:
+      operationId: deleteTestRuns
+      summary: Delete test runs
+      description: >-
+        Deletes the given runs from the database. A run the runner still holds
+        in memory (any run scheduled since the process started) is only deleted
+        while it is pending, after removing it from the queue; for other such
+        runs, finished ones included, `errors` reports `cannot delete running
+        test`. Per-run failures are listed in `errors`. The body is parsed as
+        YAML when Content-Type is exactly `application/yaml` and as JSON otherwise;
+        YAML bodies use the key `testruns` because the request type has only JSON
+        tags.
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostTestRunsDeleteRequest'
+      responses:
+        '200':
+          description: Deletion results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/PostTestRunsDeleteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/test_run/{runId}:
+    get:
+      operationId: getTestRun
+      summary: Get a test run
+      description: >-
+        Returns a run summary with its tasks (including cleanup tasks), without
+        task logs or configuration. Runs that are no longer in memory are loaded
+        from the database.
+      tags: [TestRun]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Test run summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestRunResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test_run/{runId}/result:
+    get:
+      operationId: getTestRunResult
+      summary: Get the result markdown of a test run
+      description: >-
+        Returns the run-level result markdown that tasks wrote to
+        `$ASSERTOOR_TEST_RESULT`, or 204 when the run has none. Honours Range
+        requests.
+      tags: [TestRun]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Result markdown.
+          content:
+            text/markdown:
+              schema:
+                type: string
+        '204':
+          description: The run has no result markdown.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test_run/{runId}/status:
+    get:
+      operationId: getTestRunStatus
+      summary: Get the status of a test run
+      description: Returns only the status string of a run.
+      tags: [TestRun]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Run status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/TestStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/test_run/{runId}/details:
+    get:
+      operationId: getTestRunDetails
+      summary: Get a test run with task details
+      description: >-
+        For authorized requests (any request in open mode), returns the run with
+        every task's progress, last 100 log entries, configuration YAML and result
+        variables YAML. Without a valid token the handler falls back to
+        `getTestRun` and returns the summary shape instead.
+      tags: [TestRun]
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Detailed run, or the run summary without a valid token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/GetTestRunDetailsResponse'
+                      - $ref: '#/components/schemas/GetTestRunResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/test_run/{runId}/cancel:
+    post:
+      operationId: cancelTestRun
+      summary: Cancel a test run
+      description: >-
+        Aborts a queued or running test run, optionally skipping its cleanup
+        tasks. A body is required (send `{}` for the defaults). The body is parsed
+        as YAML when Content-Type is exactly `application/yaml` and as JSON
+        otherwise; YAML bodies use the key `skipcleanup` because the request type
+        has only JSON tags. The returned status is read right after the abort is
+        requested and can still be `running`.
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostTestRunCancelRequest'
+      responses:
+        '200':
+          description: Cancellation requested.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/PostTestRunCancelResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/test_run/{runId}/task/{taskIndex}/details:
+    get:
+      operationId: getTestRunTaskDetails
+      summary: Get the details of one task of a test run
+      description: >-
+        Returns one task with its progress, last 100 log entries, configuration
+        YAML and result variables YAML. `result_files` is always null and
+        `run_concurrent` is never set on this route; use `getTestRun` for the
+        result file list. An unknown task index returns 404 only for runs loaded
+        from the database; for runs still held in memory the handler panics and
+        answers 500.
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: taskIndex
+          in: path
+          required: true
+          description: Task index within the run.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Task details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestRunDetailedTask'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Panic'
+  /api/v1/test_run/{runId}/task/{taskId}/result/{resultType}/{fileId}:
+    get:
+      operationId: getTaskResultFile
+      summary: Download a task result file
+      description: >-
+        Returns a result file a task stored (the `url` of an entry in
+        `result_files`). The Content-Type is chosen from the file name extension
+        (`.txt`, `.log`, `.yaml`, `.yml`, `.json`, `.md` and unknown extensions
+        are served as `text/plain`), or `application/octet-stream` with a
+        `Content-Disposition: attachment` header when `download` is present.
+        Honours Range requests. The 400 and 404 bodies are the JSON error
+        envelope sent without an explicit Content-Type, so they arrive as
+        `text/plain; charset=utf-8`. An unknown task index returns 404 only for
+        runs loaded from the database; for runs still held in memory the handler
+        panics and answers 500.
+      tags: [TestRun]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: taskId
+          in: path
+          required: true
+          description: Task index within the run (the same value as `taskIndex` on the task details route).
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: resultType
+          in: path
+          required: true
+          description: Result file type as listed in `result_files[].type`.
+          schema:
+            type: string
+        - name: fileId
+          in: path
+          required: true
+          description: >-
+            File index (a 32-bit integer) or file name. The router matches this
+            segment with `{fileId:.*}`, so it may contain `/` and covers the rest
+            of the path; a value that parses as an integer is looked up by index,
+            anything else by name.
+          schema:
+            type: string
+        - name: download
+          in: query
+          required: false
+          description: When present (any value, including empty), the file is sent as an attachment with `application/octet-stream`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File content.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename=<name>` when `download` is present.'
+              schema:
+                type: string
+          content:
+            text/plain:
+              schema:
+                type: string
+                format: binary
+            text/html:
+              schema:
+                type: string
+                format: binary
+            text/css:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequestUntyped'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFoundUntyped'
+        '500':
+          $ref: '#/components/responses/Panic'
+  /api/v1/test_queue:
+    get:
+      operationId: getTestQueue
+      summary: Get the test runner queue
+      description: >-
+        Returns the running tests among the 50 most recent runs followed by the
+        pending queue in execution order.
+      tags: [TestRun]
+      security: []
+      responses:
+        '200':
+          description: Runner queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetTestQueueResponse'
+  /api/v1/task_descriptors:
+    get:
+      operationId: listTaskDescriptors
+      summary: List task descriptors
+      description: >-
+        Returns every available task type with its JSON schema and outputs. The
+        handler does not set a Content-Type, so the JSON body arrives as
+        `text/plain; charset=utf-8`.
+      tags: [Task]
+      security: []
+      responses:
+        '200':
+          description: Task descriptors.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TaskDescriptorAPI'
+            text/plain:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TaskDescriptorAPI'
+  /api/v1/task_descriptor/{name}:
+    get:
+      operationId: getTaskDescriptor
+      summary: Get a task descriptor
+      description: >-
+        Returns one task type by name or alias. The handler does not set a
+        Content-Type, so the JSON body arrives as `text/plain; charset=utf-8`.
+      tags: [Task]
+      security: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Task name or one of its aliases.
+          schema:
+            type: string
+            example: check_clients_are_healthy
+      responses:
+        '200':
+          description: Task descriptor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/TaskDescriptorAPI'
+            text/plain:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/TaskDescriptorAPI'
+        '404':
+          $ref: '#/components/responses/NotFoundUntyped'
+  /api/v1/clients:
+    get:
+      operationId: listClients
+      summary: List configured clients
+      description: Returns every configured consensus and execution client pair with its head, status and readiness.
+      tags: [Client]
+      security: []
+      responses:
+        '200':
+          description: Clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetClientsResponse'
+  /api/v1/network_status:
+    get:
+      operationId: getNetworkStatus
+      summary: Get a network status snapshot
+      description: >-
+        Returns the chain view (chain ID, current slot and epoch, canonical head,
+        finalized and justified checkpoints) and orchestration state (client
+        readiness counts, running and queued tests), computed from in-memory
+        caches. Fields that are not known yet are zero or empty.
+      tags: [Network]
+      security: []
+      responses:
+        '200':
+          description: Network status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/NetworkStatusResponse'
+  /api/v1/version:
+    get:
+      operationId: getVersion
+      summary: Get build version
+      description: Returns the build version (commit) and release of the running binary.
+      tags: [Config]
+      security: []
+      responses:
+        '200':
+          description: Build version.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetVersionResponse'
+  /api/v1/global_variables:
+    get:
+      operationId: listGlobalVariables
+      summary: List global variable names
+      description: Returns the names (not the values) of all global variables.
+      tags: [Config]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Global variable names.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetGlobalVariablesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/dashboard_config:
+    get:
+      operationId: getDashboardConfig
+      summary: Get the dashboard layout
+      description: >-
+        Returns the persisted dashboard layout as the raw JSON document that was
+        saved, without the response envelope, or 204 when none has been saved.
+      tags: [Dashboard]
+      security: []
+      responses:
+        '200':
+          description: The saved dashboard JSON document.
+          content:
+            application/json:
+              schema:
+                description: Opaque JSON document as stored by `setDashboardConfig`.
+        '204':
+          description: No dashboard layout has been saved.
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      operationId: setDashboardConfig
+      summary: Replace the dashboard layout
+      description: >-
+        Stores the request body as the dashboard layout. Any valid JSON value is
+        accepted and stored verbatim; the Content-Type header is not checked.
+      tags: [Dashboard]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Opaque JSON document; the server only checks that it is valid JSON.
+      responses:
+        '200':
+          description: Layout saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/playbook_library:
+    get:
+      operationId: getPlaybookLibrary
+      summary: Get the playbook library index
+      description: >-
+        Returns the index of the configured playbook library (`playbookLibrary`
+        config; by default the playbooks published in the Assertoor repository)
+        with the base URL used to fetch playbooks. The index is cached and a
+        stale copy is served when a refresh fails.
+      tags: [PlaybookLibrary]
+      security: []
+      responses:
+        '200':
+          description: Library index.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/IndexResponse'
+        '404':
+          description: The playbook library is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/playbook_library/check:
+    get:
+      operationId: checkLibraryPlaybook
+      summary: Compare a library playbook with the local test
+      description: >-
+        Fetches the playbook at the given library path and compares it with the
+        locally registered test that has the same id. `state` is `absent` (no
+        local test), `same` or `different`. Needs a token because the response
+        includes the local YAML. Files that are not in the index and fetch
+        failures are reported as 500.
+      tags: [PlaybookLibrary]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: file
+          in: query
+          required: true
+          description: Playbook path relative to the library root, as listed in the index.
+          schema:
+            type: string
+            example: stable/block-proposal-check.yaml
+      responses:
+        '200':
+          description: Comparison result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetPlaybookLibraryCheckResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The playbook library is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/events/stream:
+    get:
+      operationId: streamEvents
+      summary: Stream all events
+      description: >-
+        Server-sent event stream of every coordinator event. Each message has
+        `event: <type>`, `id: <event id>` (omitted for `connected`) and
+        `data: <Event JSON>`, where the Event JSON is `{"id", "type",
+        "timestamp", "testRunId"?, "taskIndex"?, "data"?}`. The stream starts
+        with a `connected` event; then `test.started` (data `{testId,
+        testName}`), `test.completed` (`{testId, testName, status}`),
+        `test.failed` (`{testId, testName, error?}`), `task.created` (`{taskName,
+        taskTitle, taskId?, parentIndex, runConcurrent?}`), `task.started`
+        (`{taskName, taskTitle, taskId?}`), `task.progress` (`{taskName,
+        taskTitle, taskId?, progress, message?}`), `task.completed` (`{taskName,
+        taskTitle, taskId?, result}`), `task.failed` (`{taskName, taskTitle,
+        taskId?, error?}`), `task.log` (`{taskName, taskId?, level, message,
+        fields?, timestamp}`), `client.head_update` (`{clientIndex, clientName,
+        clHeadSlot, clHeadRoot, elHeadNumber, elHeadHash}`),
+        `client.status_update` (`{clientIndex, clientName, clStatus, clReady,
+        elStatus, elReady}`) and custom event types emitted by tasks. A
+        `: keep-alive` comment is sent every 30 seconds. When an auth provider is
+        configured, `task.log` events are only sent to clients with a valid
+        token (header or `token` query parameter). Events are not replayed:
+        `Last-Event-ID`/`lastEventId` only skips new events with an ID at or
+        below the given one.
+      x-stream: sse
+      tags: [Events]
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LastEventIdHeader'
+        - $ref: '#/components/parameters/LastEventIdQuery'
+        - $ref: '#/components/parameters/StreamToken'
+      responses:
+        '200':
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /api/v1/events/clients:
+    get:
+      operationId: streamClientEvents
+      summary: Stream client events
+      description: >-
+        Server-sent event stream limited to client updates. It starts with a
+        `connected` event, then sends `client.head_update` (data `{clientIndex,
+        clientName, clHeadSlot, clHeadRoot, elHeadNumber, elHeadHash}`) and
+        `client.status_update` (data `{clientIndex, clientName, clStatus, clReady,
+        elStatus, elReady}`) events, each wrapped in the Event JSON described on
+        `streamEvents`, plus a `: keep-alive` comment every 30 seconds. A token
+        does not change this stream.
+      x-stream: sse
+      tags: [Events]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/LastEventIdHeader'
+        - $ref: '#/components/parameters/LastEventIdQuery'
+      responses:
+        '200':
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /api/v1/test_run/{runId}/events:
+    get:
+      operationId: streamTestRunEvents
+      summary: Stream the events of a test run
+      description: >-
+        Server-sent event stream limited to events whose `testRunId` is the given
+        run: the `test.*` and `task.*` events and custom task events described on
+        `streamEvents`, after an initial `connected` event, with a `: keep-alive`
+        comment every 30 seconds. Unknown run IDs are not rejected; the stream
+        just carries no events. When an auth provider is configured, `task.log`
+        events are only sent to clients with a valid token (header or `token`
+        query parameter).
+      x-stream: sse
+      tags: [Events]
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/LastEventIdHeader'
+        - $ref: '#/components/parameters/LastEventIdQuery'
+        - $ref: '#/components/parameters/StreamToken'
+      responses:
+        '200':
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          description: The run ID is not an unsigned integer (plain-text body `Invalid run ID`).
+          content:
+            text/plain:
+              schema:
+                type: string
+  /api/v1/logs/{since}:
+    get:
+      operationId: listLogs
+      summary: List coordinator logs
+      description: >-
+        Returns the coordinator log entries kept in memory (the most recent 5000)
+        starting at the given log index.
+      tags: [Logs]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: Log entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetLogsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /logs/{since}:
+    get:
+      operationId: listLogsLegacy
+      summary: List coordinator logs (legacy route)
+      description: >-
+        Legacy alias of `GET /api/v1/logs/{since}` kept for external tools, with
+        the same handler and responses. Use `listLogs` instead.
+      deprecated: true
+      tags: [Logs]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: Log entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/GetLogsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/ai/config:
+    get:
+      operationId: getAiConfig
+      summary: Get the AI assistant configuration
+      description: >-
+        Returns whether the AI assistant is enabled, its default and allowed
+        models, and whether a server-side OpenRouter key is configured. Only
+        registered when `ai.enabled` is true.
+      tags: [AI]
+      security: []
+      responses:
+        '200':
+          description: AI configuration.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/AIConfigResponse'
+  /api/v1/ai/system_prompt:
+    get:
+      operationId: getAiSystemPrompt
+      summary: Get the AI system prompt
+      description: >-
+        Returns the system prompt sent to the model, including the generated
+        task documentation. Only registered when `ai.enabled` is true.
+      tags: [AI]
+      security: []
+      responses:
+        '200':
+          description: System prompt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/SystemPromptResponse'
+  /api/v1/ai/validate:
+    post:
+      operationId: validateTestYaml
+      summary: Validate test YAML
+      description: >-
+        Validates a test YAML document (syntax, known task names, required
+        fields) and returns the issues found. Has no side effects. Only
+        registered when `ai.enabled` is true.
+      tags: [AI]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateYamlRequest'
+      responses:
+        '200':
+          description: Validation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/ValidationResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/v1/ai/usage:
+    get:
+      operationId: getAiUsage
+      summary: Get AI token usage
+      description: >-
+        Returns token usage totals for the last day and the last 30 days. Query
+        failures are logged and reported as zero totals. Only registered when
+        `ai.enabled` is true.
+      tags: [AI]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Usage totals.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/AIUsageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/ai/chat:
+    post:
+      operationId: createAiChatSession
+      summary: Start an AI chat session
+      description: >-
+        Starts generating a test YAML from the conversation in the background and
+        returns the session ID at once. Follow the session with
+        `getAiChatSession` or `streamAiChatSession`. Token usage is recorded.
+        Only registered when `ai.enabled` is true; returns 503 when no OpenRouter
+        key is configured.
+      tags: [AI]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIChatRequest'
+      responses:
+        '200':
+          description: Session started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/AIChatStartResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/ai/chat/{sessionId}:
+    get:
+      operationId: getAiChatSession
+      summary: Get an AI chat session
+      description: >-
+        Returns the current state of a chat session. Sessions are kept for 10
+        minutes after the last activity. Only registered when `ai.enabled` is
+        true.
+      tags: [AI]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [OK]
+                  data:
+                    $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/ai/chat/{sessionId}/stream:
+    get:
+      operationId: streamAiChatSession
+      summary: Stream an AI chat session
+      description: >-
+        Server-sent event stream of a chat session. Every message is
+        `event: update` with `data:` set to the session JSON (the `Session`
+        schema returned by `getAiChatSession`): first the current state, then
+        one message per change. The stream ends after an update with status
+        `complete` or `error`; for a session that has already finished, it
+        stays open after the first message until the client disconnects. Only
+        registered when `ai.enabled` is true. Errors are plain text.
+      x-stream: sse
+      tags: [AI]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session update stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Missing or invalid token (plain-text body `Unauthorized`).
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: Unknown session (plain-text body `Session not found`).
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        JWT issued by the authenticatoor configured in `web.authProviderUrl`,
+        verified against its JWKS and bound to the request host. Not needed in
+        open mode.
+  parameters:
+    TestId:
+      name: testId
+      in: path
+      required: true
+      description: Test ID.
+      schema:
+        type: string
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Test run ID.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    Since:
+      name: since
+      in: path
+      required: true
+      description: First log index to return; `0` returns every buffered entry. Non-numeric values are treated as `0`.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: AI chat session ID returned by `createAiChatSession`.
+      schema:
+        type: string
+        format: uuid
+    LastEventIdHeader:
+      name: Last-Event-ID
+      in: header
+      required: false
+      description: Skip events with an ID at or below this one. Takes precedence over `lastEventId`.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    LastEventIdQuery:
+      name: lastEventId
+      in: query
+      required: false
+      description: Same as the `Last-Event-ID` header, for clients that cannot set headers.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    StreamToken:
+      name: token
+      in: query
+      required: false
+      description: Bearer token for clients that cannot set the `Authorization` header; only read when that header is absent.
+      schema:
+        type: string
+  requestBodies:
+    ScheduleTestRun:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostTestRunsScheduleRequest'
+  responses:
+    TestRunScheduled:
+      description: Test run scheduled.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status, data]
+            properties:
+              status:
+                type: string
+                enum: [OK]
+              data:
+                $ref: '#/components/schemas/PostTestRunsScheduleResponse'
+    BadRequest:
+      description: The request is invalid (malformed body, path parameter or query parameter).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: invalid runId provided'
+            data: null
+    Unauthorized:
+      description: An auth provider is configured and the request has no valid token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: unauthorized'
+            data: null
+    NotFound:
+      description: The referenced resource does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: test run not found'
+            data: null
+    InternalServerError:
+      description: The server failed to complete the request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: failed creating test: test already in queue'
+            data: null
+    ServiceUnavailable:
+      description: The feature is not available on this server.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: AI is not enabled'
+            data: null
+    Panic:
+      description: >-
+        The handler panicked and the panic recovery middleware answered with the
+        panic message and stack trace as plain text. The Content-Type header is
+        whatever the handler had set before the panic (`application/json` on
+        routes that set it up front), not a JSON body.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: 'PANIC: runtime error: invalid memory address or nil pointer dereference'
+    BadRequestUntyped:
+      description: >-
+        The request is invalid. The body is the JSON error envelope, sent without
+        an explicit Content-Type, so it arrives as `text/plain; charset=utf-8`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: invalid taskId provided'
+            data: null
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: invalid taskId provided'
+            data: null
+    NotFoundUntyped:
+      description: >-
+        The referenced resource does not exist. The body is the JSON error
+        envelope, sent without an explicit Content-Type, so it arrives as
+        `text/plain; charset=utf-8`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: task not found'
+            data: null
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/Response'
+          example:
+            status: 'ERROR: task not found'
+            data: null
+  schemas:
+    Response:
+      type: object
+      description: >-
+        Envelope of JSON API responses (`api.Response`). `status` is `OK` on
+        success and `ERROR: <message>` on failure; `data` carries the payload.
+      required: [status, data]
+      properties:
+        status:
+          type: string
+          example: OK
+        data:
+          type: object
+          nullable: true
+          description: >-
+            Always null where this schema is used directly (errors and writes
+            without a result); successful responses declare their typed `data`
+            per operation.
+    TestStatus:
+      type: string
+      description: Test run status.
+      enum: [pending, running, success, failure, skipped, aborted]
+    TestSchedule:
+      type: object
+      required: [startup, cron, skipQueue]
+      properties:
+        startup:
+          type: boolean
+          description: Run the test once when Assertoor starts.
+        cron:
+          type: array
+          nullable: true
+          description: Cron expressions that schedule runs.
+          items:
+            type: string
+            example: '0 */6 * * *'
+        skipQueue:
+          type: boolean
+          description: Run scheduled runs outside the runner queue.
+    GetTestsResponse:
+      type: object
+      required: [id, source, basePath, name]
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+          description: Where the test came from, for example `local-1` for the first test in the config file, `external:<file>` for external tests and `api-call` for tests registered through the API.
+        basePath:
+          type: string
+          description: Directory relative paths in the test are resolved against.
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+    GetTestResponse:
+      type: object
+      required: [id, source, basePath, name, timeout, config, configVars, schedule]
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+        basePath:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        timeout:
+          type: integer
+          format: int64
+          description: Test timeout in seconds; 0 means no timeout.
+        config:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Default test variables; null without a valid token.
+        configVars:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: string
+          description: Variables derived from other variables by jq expressions; null without a valid token.
+        schedule:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/TestSchedule'
+        vars:
+          type: object
+          additionalProperties: true
+          description: The `config` keys with values resolved from the test's variable scope (global variables applied); only with a valid token and a non-empty `config`.
+    GetTestYamlResponse:
+      type: object
+      required: [yaml, source]
+      properties:
+        yaml:
+          type: string
+        source:
+          type: string
+          description: '`database` for stored YAML, otherwise the file path or URL the YAML was loaded from.'
+    GetTestLatestResultResponse:
+      type: object
+      required: [run_id, status, start_time, stop_time, markdown]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/TestStatus'
+        start_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not stopped.
+        markdown:
+          type: string
+    GetTestNextRunResponse:
+      type: object
+      required: [test_id, entries]
+      properties:
+        test_id:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/GetTestNextRunEntry'
+        earliest:
+          $ref: '#/components/schemas/GetTestNextRunEntryEarliest'
+    GetTestNextRunEntry:
+      type: object
+      required: [expression, next]
+      properties:
+        expression:
+          type: string
+        next:
+          type: integer
+          format: int64
+          description: Next firing as Unix seconds.
+    GetTestNextRunEntryEarliest:
+      type: object
+      required: [expression, next]
+      properties:
+        expression:
+          type: string
+        next:
+          type: integer
+          format: int64
+          description: Next firing as Unix seconds.
+    PutTestScheduleRequest:
+      type: object
+      properties:
+        schedule:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/TestSchedule'
+          description: New schedule; null or omitted clears it.
+    PostTestsRegisterRequest:
+      type: object
+      required: [id, name, tasks]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        timeout:
+          type: string
+          description: Go duration string (for example `1h30m`); empty means no timeout.
+          example: 1h
+        config:
+          type: object
+          additionalProperties: true
+          description: Default test variables.
+        configVars:
+          type: object
+          additionalProperties:
+            type: string
+          description: Variables derived by jq expressions over other variables.
+        tasks:
+          type: array
+          minItems: 1
+          description: Task definitions, as in a test YAML file.
+          items:
+            type: object
+            additionalProperties: true
+        cleanupTasks:
+          type: array
+          description: Tasks that run after the test, as in a test YAML file.
+          items:
+            type: object
+            additionalProperties: true
+        schedule:
+          $ref: '#/components/schemas/TestSchedule'
+    PostTestsRegisterExternalRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          description: Local file path or http(s) URL of the test YAML, as seen by the server.
+          example: https://example.com/playbooks/block-proposal-check.yaml
+        name:
+          type: string
+          description: Overrides the test name.
+        timeout:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Overrides the test timeout, in seconds; 0 keeps the file's timeout.
+        config:
+          type: object
+          additionalProperties: true
+          description: Overrides of default test variables.
+        configVars:
+          type: object
+          additionalProperties:
+            type: string
+          description: Additional jq-derived variables.
+        schedule:
+          $ref: '#/components/schemas/TestSchedule'
+    PostTestsRegisterResponse:
+      type: object
+      required: [test_id, name, config]
+      properties:
+        test_id:
+          type: string
+        name:
+          type: string
+        config:
+          type: object
+          nullable: true
+          additionalProperties: true
+    PostTestsDeleteRequest:
+      type: object
+      properties:
+        tests:
+          type: array
+          items:
+            type: string
+    PostTestsDeleteResponse:
+      type: object
+      required: [deleted, errors]
+      properties:
+        deleted:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: string
+    GetTestRunsResponse:
+      type: object
+      required: [run_id, test_id, name, status, start_time, stop_time]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+        test_id:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TestStatus'
+        start_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not stopped.
+    GetTestRunResponse:
+      type: object
+      required: [run_id, test_id, name, status, start_time, stop_time, tasks]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+        test_id:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TestStatus'
+        start_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not stopped.
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/GetTestRunTask'
+    GetTestRunTask:
+      type: object
+      required: [index, parent_index, name, title, started, completed, start_time, stop_time, timeout, runtime, status, result, result_files, result_error]
+      properties:
+        index:
+          type: integer
+          format: int64
+        parent_index:
+          type: integer
+          format: int64
+          description: Index of the parent task; 0 for top-level tasks.
+        name:
+          type: string
+          description: Task type name.
+        title:
+          type: string
+        started:
+          type: boolean
+        completed:
+          type: boolean
+        start_time:
+          type: integer
+          format: int64
+          description: Unix milliseconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix milliseconds; 0 until completed.
+        timeout:
+          type: integer
+          format: int64
+          description: Task timeout in milliseconds; 0 means none.
+        runtime:
+          type: integer
+          format: int64
+          description: Run time in milliseconds.
+        status:
+          type: string
+          enum: [pending, running, complete]
+        result:
+          type: string
+          enum: [none, success, failure]
+        result_files:
+          type: array
+          nullable: true
+          description: Stored result files; null when the task has none.
+          items:
+            $ref: '#/components/schemas/GetTestRunTaskResult'
+        result_error:
+          type: string
+        run_concurrent:
+          type: boolean
+          description: Present (true) when the task runs concurrently with its siblings.
+    GetTestRunTaskResult:
+      type: object
+      required: [type, index, name, size, url]
+      properties:
+        type:
+          type: string
+        index:
+          type: integer
+          format: int64
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        url:
+          type: string
+          description: Path of `getTaskResultFile` for this file.
+          example: /api/v1/test_run/1/task/2/result/summary/0
+    GetTestRunDetailsResponse:
+      type: object
+      required: [run_id, test_id, name, status, start_time, stop_time, tasks]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+        test_id:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TestStatus'
+        start_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix seconds; 0 when not stopped.
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/GetTestRunDetailedTask'
+    GetTestRunDetailedTask:
+      type: object
+      required: [index, parent_index, name, title, started, completed, start_time, stop_time, timeout, runtime, status, result, result_error, progress, progress_message, log, config_yaml, result_yaml, result_files]
+      properties:
+        index:
+          type: integer
+          format: int64
+        parent_index:
+          type: integer
+          format: int64
+        name:
+          type: string
+        title:
+          type: string
+        started:
+          type: boolean
+        completed:
+          type: boolean
+        start_time:
+          type: integer
+          format: int64
+          description: Unix milliseconds; 0 when not started.
+        stop_time:
+          type: integer
+          format: int64
+          description: Unix milliseconds; 0 until completed.
+        timeout:
+          type: integer
+          format: int64
+          description: Task timeout in milliseconds; 0 means none.
+        runtime:
+          type: integer
+          format: int64
+          description: Run time in milliseconds.
+        status:
+          type: string
+          enum: [pending, running, complete]
+        result:
+          type: string
+          enum: [none, success, failure]
+        result_error:
+          type: string
+        run_concurrent:
+          type: boolean
+        progress:
+          type: number
+          format: double
+          description: Progress in percent as reported by the task.
+        progress_message:
+          type: string
+        log:
+          type: array
+          description: The last 100 log entries of the task.
+          items:
+            $ref: '#/components/schemas/GetTestRunDetailedTaskLog'
+        config_yaml:
+          type: string
+          description: Task configuration as YAML.
+        result_yaml:
+          type: string
+          description: Task result variables as YAML.
+        result_files:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/GetTestRunTaskResult'
+    GetTestRunDetailedTaskLog:
+      type: object
+      required: [time, level, msg, datalen, data]
+      properties:
+        time:
+          type: string
+          format: date-time
+        level:
+          type: string
+          enum: [panic, fatal, error, warn, info, debug, trace, unknown]
+        msg:
+          type: string
+        datalen:
+          type: integer
+          format: int64
+        data:
+          type: object
+          additionalProperties:
+            type: string
+    PostTestRunsScheduleRequest:
+      type: object
+      required: [test_id]
+      properties:
+        test_id:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+          description: Overrides of test variables for this run.
+        allow_duplicate:
+          type: boolean
+          default: false
+          description: Allow scheduling while another run of the same test is queued.
+        skip_queue:
+          type: boolean
+          default: false
+          deprecated: true
+          description: Legacy flag, used only when `queue` is absent; true is the same as `queue.mode` `immediate`.
+        queue:
+          $ref: '#/components/schemas/ScheduleQueueOption'
+    ScheduleQueueOption:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [immediate, end, after]
+          description: '`immediate` runs outside the queue, `end` appends to the queue, `after` inserts behind `after_run_id`.'
+        after_run_id:
+          type: integer
+          format: int64
+          description: Run to insert behind when `mode` is `after`; if it is no longer queued the run is appended.
+    PostTestRunsScheduleResponse:
+      type: object
+      required: [test_id, run_id, name, config]
+      properties:
+        test_id:
+          type: string
+        run_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        config:
+          type: object
+          additionalProperties: true
+          description: The run's resolved test variables.
+    PostTestRunsDeleteRequest:
+      type: object
+      properties:
+        test_runs:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 0
+    PostTestRunsDeleteResponse:
+      type: object
+      required: [deleted, errors]
+      properties:
+        deleted:
+          type: array
+          items:
+            type: integer
+            format: int64
+        errors:
+          type: array
+          items:
+            type: string
+    PostTestRunCancelRequest:
+      type: object
+      properties:
+        skip_cleanup:
+          type: boolean
+          default: false
+          description: Do not run the test's cleanup tasks.
+    PostTestRunCancelResponse:
+      type: object
+      required: [test_id, run_id, name, status]
+      properties:
+        test_id:
+          type: string
+        run_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TestStatus'
+    GetTestQueueResponse:
+      type: object
+      required: [queue]
+      properties:
+        queue:
+          type: array
+          items:
+            $ref: '#/components/schemas/GetTestQueueEntry'
+    GetTestQueueEntry:
+      type: object
+      required: [run_id, test_id, name, status]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+        test_id:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TestStatus'
+    TaskDescriptorAPI:
+      type: object
+      required: [name, description, configSchema]
+      properties:
+        name:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        category:
+          type: string
+        configSchema:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: JSON Schema of the task configuration; null for tasks without configuration.
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskOutputDefinition'
+    TaskOutputDefinition:
+      type: object
+      required: [name, type, description]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+    GetClientsResponse:
+      type: object
+      required: [clients, client_count]
+      properties:
+        clients:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClientResponse'
+        client_count:
+          type: integer
+    ClientResponse:
+      type: object
+      required: [index, name, cl_version, cl_type, cl_head_slot, cl_head_root, cl_status, cl_refresh, cl_error, cl_ready, el_version, el_type, el_head_number, el_head_hash, el_status, el_refresh, el_error, el_ready]
+      properties:
+        index:
+          type: integer
+        name:
+          type: string
+        cl_version:
+          type: string
+        cl_type:
+          type: integer
+          format: int64
+          description: Detected consensus client type (numeric enum).
+        cl_head_slot:
+          type: integer
+          format: int64
+        cl_head_root:
+          type: string
+          example: '0x4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe50038163079360'
+        cl_status:
+          type: string
+          enum: [offline, online, optimistic, synchronizing]
+        cl_refresh:
+          type: string
+          format: date-time
+          description: Time of the last event from the consensus client.
+        cl_error:
+          type: string
+        cl_ready:
+          type: boolean
+        el_version:
+          type: string
+        el_type:
+          type: integer
+          format: int64
+          description: Detected execution client type (numeric enum).
+        el_head_number:
+          type: integer
+          format: int64
+        el_head_hash:
+          type: string
+        el_status:
+          type: string
+          enum: [offline, online, synchronizing]
+        el_refresh:
+          type: string
+          format: date-time
+          description: Time of the last event from the execution client.
+        el_error:
+          type: string
+        el_ready:
+          type: boolean
+    NetworkStatusResponse:
+      type: object
+      required: [chain_id, network_name, genesis_time, slot_duration_ms, slots_per_epoch, current_slot, current_epoch, head_slot, head_root, finalized_epoch, finalized_root, justified_epoch, justified_root, client_count, cl_ready_count, el_ready_count, el_head_number, el_head_hash, tests_running, tests_queued]
+      properties:
+        chain_id:
+          type: integer
+          format: int64
+        network_name:
+          type: string
+        genesis_time:
+          type: integer
+          format: int64
+          description: Unix seconds.
+        slot_duration_ms:
+          type: integer
+          format: int64
+        slots_per_epoch:
+          type: integer
+          format: int64
+        current_slot:
+          type: integer
+          format: int64
+        current_epoch:
+          type: integer
+          format: int64
+        head_slot:
+          type: integer
+          format: int64
+        head_root:
+          type: string
+          description: Canonical head root; empty when unknown.
+        finalized_epoch:
+          type: integer
+          format: int64
+        finalized_root:
+          type: string
+        justified_epoch:
+          type: integer
+          format: int64
+          description: Currently always 0 (not filled by the handler).
+        justified_root:
+          type: string
+          description: Currently always empty (not filled by the handler).
+        client_count:
+          type: integer
+        cl_ready_count:
+          type: integer
+          description: Consensus clients with status online.
+        el_ready_count:
+          type: integer
+          description: Execution clients with status online.
+        el_head_number:
+          type: integer
+          format: int64
+          description: Highest block number among online execution clients.
+        el_head_hash:
+          type: string
+          description: Hash of that block; empty when no execution client is online.
+        tests_running:
+          type: integer
+        tests_queued:
+          type: integer
+    GetVersionResponse:
+      type: object
+      required: [version, release]
+      properties:
+        version:
+          type: string
+          description: Build commit.
+        release:
+          type: string
+    GetGlobalVariablesResponse:
+      type: object
+      required: [names]
+      properties:
+        names:
+          type: array
+          items:
+            type: string
+    IndexResponse:
+      type: object
+      required: [generated, base_url, index_url, folders, playbooks]
+      properties:
+        generated:
+          type: string
+          format: date-time
+        base_url:
+          type: string
+          description: URL prefix playbook `file` paths are resolved against.
+        index_url:
+          type: string
+        folders:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/FolderEntry'
+        playbooks:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/PlaybookEntry'
+    FolderEntry:
+      type: object
+      required: [path, name]
+      properties:
+        path:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+    PlaybookEntry:
+      type: object
+      required: [file, id, name]
+      properties:
+        file:
+          type: string
+          description: Path relative to the library root; pass it to `checkLibraryPlaybook`.
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        timeout:
+          type: string
+    GetPlaybookLibraryCheckResponse:
+      type: object
+      required: [state, remote_id, remote_name, remote_url, remote_yaml]
+      properties:
+        state:
+          type: string
+          enum: [absent, same, different]
+        remote_id:
+          type: string
+        remote_name:
+          type: string
+        remote_url:
+          type: string
+        remote_yaml:
+          type: string
+        local_test_id:
+          type: string
+        local_name:
+          type: string
+        local_yaml:
+          type: string
+    GetLogsResponse:
+      type: object
+      required: [log]
+      properties:
+        log:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogEntry'
+    LogEntry:
+      type: object
+      required: [tidx, time, level, msg, datalen, data]
+      properties:
+        tidx:
+          type: integer
+          format: int64
+          description: Log index; pass the next index as `since` to poll for new entries.
+        time:
+          type: string
+          format: date-time
+        level:
+          type: integer
+          format: int64
+          description: Logrus level number (0 panic, 1 fatal, 2 error, 3 warn, 4 info, 5 debug, 6 trace).
+        msg:
+          type: string
+        datalen:
+          type: integer
+          format: int64
+        data:
+          type: object
+          additionalProperties:
+            type: string
+    AIConfigResponse:
+      type: object
+      required: [enabled, defaultModel, allowedModels, serverKeyConfigured]
+      properties:
+        enabled:
+          type: boolean
+        defaultModel:
+          type: string
+        allowedModels:
+          type: array
+          nullable: true
+          description: Allowed model IDs; empty or null means any model is allowed.
+          items:
+            type: string
+        serverKeyConfigured:
+          type: boolean
+    SystemPromptResponse:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+    ValidateYamlRequest:
+      type: object
+      properties:
+        yaml:
+          type: string
+          description: Test YAML to validate; an empty string is valid.
+    ValidationResult:
+      type: object
+      required: [valid]
+      properties:
+        valid:
+          type: boolean
+          description: False when any issue has type `error`.
+        issues:
+          type: array
+          description: Omitted when there are no issues.
+          items:
+            $ref: '#/components/schemas/ValidationIssue'
+    ValidationIssue:
+      type: object
+      required: [type, path, message]
+      properties:
+        type:
+          type: string
+          enum: [error, warning]
+        path:
+          type: string
+          example: tasks[0].name
+        message:
+          type: string
+    AIUsageResponse:
+      type: object
+      required: [lastDay, lastMonth]
+      properties:
+        lastDay:
+          $ref: '#/components/schemas/AIUsageStats'
+        lastMonth:
+          $ref: '#/components/schemas/AIUsageStats'
+    AIUsageStats:
+      type: object
+      required: [totalPromptTokens, totalCompletionTokens, totalTokens, totalRequests]
+      properties:
+        totalPromptTokens:
+          type: integer
+          format: int64
+        totalCompletionTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        totalRequests:
+          type: integer
+          format: int64
+    AIChatRequest:
+      type: object
+      properties:
+        model:
+          type: string
+          description: Model ID; defaults to the configured default model and must be in the allowed list when one is configured.
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        testName:
+          type: string
+          description: Name used for usage accounting; defaults to `new_test`.
+        currentYaml:
+          type: string
+          description: YAML the user is editing, passed to the model as context.
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          description: '`user` or `assistant` (`system` is accepted but the server adds its own system prompt).'
+        content:
+          type: string
+    AIChatStartResponse:
+      type: object
+      required: [sessionId]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+    Session:
+      type: object
+      required: [id, status, createdAt, updatedAt, response, usage, fixAttempts, warningFixAttempted]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, streaming, validating, fixing, complete, error]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        response:
+          type: string
+          description: Model response text received so far.
+        generatedYaml:
+          type: string
+          description: YAML extracted from the response, after any automatic fixes.
+        validation:
+          $ref: '#/components/schemas/ValidationResult'
+        usage:
+          type: object
+          required: [promptTokens, completionTokens, totalTokens]
+          properties:
+            promptTokens:
+              type: integer
+            completionTokens:
+              type: integer
+            totalTokens:
+              type: integer
+        error:
+          type: string
+        fixAttempts:
+          type: integer
+          description: Automatic fix attempts made for validation errors (at most 3).
+        warningFixAttempted:
+          type: boolean
