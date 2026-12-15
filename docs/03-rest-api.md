@@ -16,3 +16,5 @@ The detailed API documentation, including all supported endpoints, request forma
 
 To access the API documentation, ensure the Assertoor web interface is enabled and navigate to the designated URL. The documentation provides interactive examples and the ability to test endpoints directly from your browser, offering a hands-on approach to learning and utilizing the REST API.
 
+A machine-readable OpenAPI 3 description of every REST endpoint, including the event streams and the AI endpoints, is maintained in [`api/openapi.yaml`](../api/openapi.yaml).
+
