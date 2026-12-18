@@ -1,0 +1,244 @@
+id: eip8483-pq-predeploys-check
+name: "EIP-8483 post-quantum predeploys, verifier, and state check"
+description: |
+  Validates all three canonical EIP-8483 predeploys on hegota-devnet-1
+  (sys-asm@38c6ece0, EIPs@113fd339, ethereum-genesis-generator:6.2.15):
+
+  - Validator PQ registration contract (0x8874C93c00294137fc7f76089058d1cdf40A8483,
+    570-byte runtime, 2394-byte reg / 128-byte consolidation, 0.0005 ETH fixed fee)
+  - Builder PQ registration contract (0xB02e5E352e1aBbD14eBB6968110CAc90270b8483,
+    504-byte runtime, 2352-byte reg, 0.0005 ETH fixed fee)
+  - Standalone leanXMSS verifier (0x0435CdB9d078c10dD7bf49838f916C1A260c8483,
+    908-byte runtime, verify(bytes,bytes,bytes) selector 0xde8f50a1)
+
+  Checks exact bytecode sizes and SHA-256 digests across every healthy EL client,
+  verifies slot-0 inhibitor is cleared (0) post-Heze, confirms constant 0.0005 ETH
+  fee getter return values, exercises the standalone leanXMSS verifier with both a
+  valid lean-xmss@627950c proof and a 1-bit mutated proof, confirms active 0x02
+  validators exist, and asserts finality and zero sustained forks.
+version: 1.0.0
+tags: [hegota, heze, bogota, eip-8483, pq, leanxmss, system-contracts]
+timeout: 1h
+config:
+  minClientCount: 2
+  validatorPqContract: "0x8874C93c00294137fc7f76089058d1cdf40A8483"
+  builderPqContract: "0xB02e5E352e1aBbD14eBB6968110CAc90270b8483"
+  leanXmssVerifierContract: "0x0435CdB9d078c10dD7bf49838f916C1A260c8483"
+  # Pinned runtime lengths and SHA-256 digests from ethereum/sys-asm@38c6ece0.
+  validatorRuntimeBytes: 570
+  validatorRuntimeSha256: "362eee97237fb944896d2f62e4a823c04eddf92cad6d6b4b1c4e075a48f20414"
+  builderRuntimeBytes: 504
+  builderRuntimeSha256: "b750ed45334e6b7f709f3fb9c6ad485fbc88ed6a25dc379cf226ce1b4b374543"
+  verifierRuntimeBytes: 908
+  verifierRuntimeSha256: "82fc233ceb6da9c110e8ca99eb4f678e29282aeac05d02bc92e4600d020abcff"
+  # Fixed EIP-8483 registration fee: 0.0005 ETH = 500000000000000 wei.
+  expectedFeeHex: "0x0000000000000000000000000000000000000000000000000001c6bf52634000"
+  feeQueryCalldata: "0x"
+  # Canonical 2596-byte ABI calldata for verify(bytes,bytes,bytes) (selector 0xde8f50a1)
+  # derived from ethereum/sys-asm@38c6ece0 test/PQRegistration.t.sol smokeRequest()
+  # (lean-xmss@627950c: 40B P || root pk, 40B message, 2264B sig with 4B BE leaf index).
+  validVerifyCalldata: "0xde8f50a1000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000002813bb18d4663ae8bc58922b2bcf11cff836e39612d7e6afff441b6fdebfc11cc6d2ba243268311bd90000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028982f620214d7b67784a378576e629618c865c86c3b4ac7773c06ee5b22d90eaa000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008d804030201598923516a48332b9d0030b072c30d48cf2983add064294cffaccfa6f57ce4d7749415ae601be348257e12f98f282db8282eec8441eaea8a337eb5431100dc851e8e6131244fbfa3b21c63f2573d94c71b83d3ee46d018ba2b8d0955254a5b1e9a7c69360a314cd9cad63da37a508d780d1fbd876e244981479d929a9903599b48fdabf8258abf7eaf352c64b959ffe387731616236574104a1985b0d9b3758e3241a1912928b1a4d2237d29fdfd5d20846afb9952bb23db487c658cac1d4ef1b70c28fb6f4e22deddbb27c2c21c6f6b6da42c843f994dafe07b3c29ad82d85e2d58c521261cdde1371dec6b7c1d252bdd4c1e752f53852062c53007c08d052abebf33eb9bda7f544c1b35b65cfbb2913e705984e89615aea842a499ac18187f63eabae83cc9d4873885e1cfe8cecdb37adf7ac7009b2174187e2aba6dd49012228aceb51cc5f4da6488211021778b0905ee8ddf0802e67db903c3d39f6b6357134ab36f109599f02b2fcf86b64ded9ecf8468a13e979763ad126a8b629f00f63a1f9d6db6c5583ede31f47541dfd01a2dc936fd6d59ba38389ce1301e3f81d4b71ee210a307e25894f3318ca7ec61a77719d21b662a848b3d2c6f60e95885d5938219d0b4bcf677910e1efc661a3b1d0502b2bebb58bb2e3aa2a1a091c80b00b42ec5e9ea347d427236423d8f01269e941886fdd68dea8dd26476d61afe22d68c80ee820696047cb33db24f93de40c516721d024b2178cd614d088c58cf33ecf871095ec3afb08cc15942bf1f91590e7122b707c178bc601fedae007ac372a4cbd6052bc6873d2d117c529c4d189ecb8df1bbc7d65e371fddb716f7fefe7518713866b555dcdad73babb62ad3d47108478fa3ea3f89453b0c8bed78051b8f4c3a039ca22ab62d7476142d6ecc58c9113eac1239c6558e432932ae9003092ee4f4557ed500e1d5c50516de82c18457a0c5c2a1cf9f8f53002de4d67cf20991cb0d11136f6ed8b8fd565e6b6bf9743b490183fe51a6e88ca91be5d9589cabe42a4ebffb2821ed38e5a66290c93c0086ea079c07718b772b0bd5b787f49cf18b7cc6ea8f5070b9ae21d657cc2fdee713637e3fefdc0aa4d4546a74a4a0a38ee52238d93d09455f34a3766ec85c48de4b6ae29487ce9782b90a14e3f23dcdfb5ac2a5c61fb01968e83b979d4d9967e1aeb48a749f5674abfce1010d9565e6a9a687fc1d979dfaa2febc5923a67e4fee377f5e6c8e841a10a091cc3e426da42d05b90bb823cc838aa54d83dad0b9acf636d718f59323f5497911e334bb93947c7a31ac0e0828f41e0e1e2a2ad15e2ec36a538dfaf788abeea38814fba8caca2b86c6a7b43863e6750d2de1be5492cd8bfa6967231ee280814e22653c9a7f8f3090ef8875c0dfbaf6b17953a5ba30f548c92cbd1a9ed46afa192852138601aefddaadf8afaeeb462f4ff9fdf106c39502e76c0580969dc5600b5d6e7e8376e579444f8da0f01a42811d3c4eda5bbeae58de14012b69af4ac66d7bb74d7c3dc186c7f9e037c840971c2fbb4d002913df8cff6c72c3a3f3e4e9bfaccb9269bb9542c472907138c9cd0678e9cf519752ce329d060ac4b1ce9c58ee12d0b1171e9768417f08d83df8d9b63c6f1c88f5d5e00d289801980f9f6e5005afa37a472c006fb5b5589d1b7702b9251d9689f1618f3270215eacc0bf2e63db143d2254e1854a24b64cbc8dc2d9f0c0117134aeee6bb6904f58855b0626775cded78caa1805c2a70101765045dabadaf1db065edbf3495ee0b41262d51273a9052de8c887bb9fded1f2f65b5e443304e96855fd1069829b804d737002d2ac0aa1226a6bc84441d292f1656c13af76539acf714434708614425f9086b8afc29bfddead3b29d69ab7b0c92e52be6e4d3196852535cf44dd522014f01dd95e2dcae51436ebeb2ca8e10364b356ac1140264ecb0e9ec4459e77dab7a40fad29ab99d71827d54ea26e85931b2848277fbbd2dfd710788ca38366502625454b16c7bcb83eb397898fe3580ce003d3e095b2238a1bc1f45fbbfafa5e6583820aea50ccb8b7f56d3303a2cddacf1ff1dd00fc00af5190bf95353dd163069e46eb03db767f21ebe6bce4f6f31810e54ea84d4451923c7a4fe6ede3e47b0e67a7a740aa776ca3beebe34f23cc90ca08c89d9df1f22ff2dc6238835d934e58a7ad29ea60406f456a7712bfd94bb7a13538d2e04ac7a9849cdfba3d12d8015b8ee60aba3261b54343cff9d34de2309a5118c3878f5f0edbf7e775d94606cb69e87fb67768c42438fbd9e1f079c103728772e3ea4190a5eac27cd052ebcc1719c5da9cc9ffc4ed5bc3c8ce32643d9ba231192d76f8a999560896445c0c17c42cb2dfec835b5bdfa77d59af92b1706cdfea770c9150bdcab213bbe61c933603d99b673fe747b5d7ae8a176bf44a1c0e941f85e7bdfced2fde15e18024562b920fa193c9c4065b7578ff0ea421b22e58f9aa7e855ca7f60e7cdc78a0ddf593895fabb0923cc4f8f390c4d21d45dd785cefadedafc5c8d3d939077e7491c11b41b3c009ee7ac4fe4756e95adc0cae255720c01f4ac9f247f6fda5767880ca88a15c29483ba6441f74946b3e5ef55fd527a146224ed84e397237d1afb6b60c4bcd3a58ffc14adb750b48af817cd548cc2f0f79747f99ce0d7dc18db245ec0a8d1adec5a6df3f4c5bfbb6cc956c96a0f858834aaa282332dfd11dade65338094eb40cc9c276d6728d9838629928e94ce32d1fb564915d4ae84dec3aa65a7edbd7cbfc6251c1e752302b9ad02123b59059f72ca742cdf4e0221ec66e38d87b67de50bc37f1fd01dbe5705a1ba2bb733fe8555b7009e93ee2515d45fc92b29a75b89c688f570dd2fba6d0d3cfc9a3b078342166913b27e16d95711737b69f4a0aa7ec1f4721dce93c13fa335fff08790bddfe1639269ad2b46415623fe0af8f89db5851ac9a359b08785cff8973d3e42490fa7419483ef637cdc90a86d25a1503e479ae9ec38bf7dcc1b5a96ef43b5e3db49137f90faa6b06b8c8cc0ebd8e3c29cff882cb35fdc8436a56ae3272259568dcedbf361e50b8ec0386302be4c764c79fc8498a23e842d6bb515a7fd034eb79eb4f884581ab7a1d1b38a4355749e898b46a7f9599086ef2f0439e8e6c663d829981cce129e3d064577f0d7fe2966b8154280bf343920000000000000000"
+  # Same vector with 1 bit flipped in the signature randomizer (must return false / 0).
+  invalidVerifyCalldata: "0xde8f50a1000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000002813bb18d4663ae8bc58922b2bcf11cff836e39612d7e6afff441b6fdebfc11cc6d2ba243268311bd90000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028982f620214d7b67784a378576e629618c865c86c3b4ac7773c06ee5b22d90eaa000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008d804030201588923516a48332b9d0030b072c30d48cf2983add064294cffaccfa6f57ce4d7749415ae601be348257e12f98f282db8282eec8441eaea8a337eb5431100dc851e8e6131244fbfa3b21c63f2573d94c71b83d3ee46d018ba2b8d0955254a5b1e9a7c69360a314cd9cad63da37a508d780d1fbd876e244981479d929a9903599b48fdabf8258abf7eaf352c64b959ffe387731616236574104a1985b0d9b3758e3241a1912928b1a4d2237d29fdfd5d20846afb9952bb23db487c658cac1d4ef1b70c28fb6f4e22deddbb27c2c21c6f6b6da42c843f994dafe07b3c29ad82d85e2d58c521261cdde1371dec6b7c1d252bdd4c1e752f53852062c53007c08d052abebf33eb9bda7f544c1b35b65cfbb2913e705984e89615aea842a499ac18187f63eabae83cc9d4873885e1cfe8cecdb37adf7ac7009b2174187e2aba6dd49012228aceb51cc5f4da6488211021778b0905ee8ddf0802e67db903c3d39f6b6357134ab36f109599f02b2fcf86b64ded9ecf8468a13e979763ad126a8b629f00f63a1f9d6db6c5583ede31f47541dfd01a2dc936fd6d59ba38389ce1301e3f81d4b71ee210a307e25894f3318ca7ec61a77719d21b662a848b3d2c6f60e95885d5938219d0b4bcf677910e1efc661a3b1d0502b2bebb58bb2e3aa2a1a091c80b00b42ec5e9ea347d427236423d8f01269e941886fdd68dea8dd26476d61afe22d68c80ee820696047cb33db24f93de40c516721d024b2178cd614d088c58cf33ecf871095ec3afb08cc15942bf1f91590e7122b707c178bc601fedae007ac372a4cbd6052bc6873d2d117c529c4d189ecb8df1bbc7d65e371fddb716f7fefe7518713866b555dcdad73babb62ad3d47108478fa3ea3f89453b0c8bed78051b8f4c3a039ca22ab62d7476142d6ecc58c9113eac1239c6558e432932ae9003092ee4f4557ed500e1d5c50516de82c18457a0c5c2a1cf9f8f53002de4d67cf20991cb0d11136f6ed8b8fd565e6b6bf9743b490183fe51a6e88ca91be5d9589cabe42a4ebffb2821ed38e5a66290c93c0086ea079c07718b772b0bd5b787f49cf18b7cc6ea8f5070b9ae21d657cc2fdee713637e3fefdc0aa4d4546a74a4a0a38ee52238d93d09455f34a3766ec85c48de4b6ae29487ce9782b90a14e3f23dcdfb5ac2a5c61fb01968e83b979d4d9967e1aeb48a749f5674abfce1010d9565e6a9a687fc1d979dfaa2febc5923a67e4fee377f5e6c8e841a10a091cc3e426da42d05b90bb823cc838aa54d83dad0b9acf636d718f59323f5497911e334bb93947c7a31ac0e0828f41e0e1e2a2ad15e2ec36a538dfaf788abeea38814fba8caca2b86c6a7b43863e6750d2de1be5492cd8bfa6967231ee280814e22653c9a7f8f3090ef8875c0dfbaf6b17953a5ba30f548c92cbd1a9ed46afa192852138601aefddaadf8afaeeb462f4ff9fdf106c39502e76c0580969dc5600b5d6e7e8376e579444f8da0f01a42811d3c4eda5bbeae58de14012b69af4ac66d7bb74d7c3dc186c7f9e037c840971c2fbb4d002913df8cff6c72c3a3f3e4e9bfaccb9269bb9542c472907138c9cd0678e9cf519752ce329d060ac4b1ce9c58ee12d0b1171e9768417f08d83df8d9b63c6f1c88f5d5e00d289801980f9f6e5005afa37a472c006fb5b5589d1b7702b9251d9689f1618f3270215eacc0bf2e63db143d2254e1854a24b64cbc8dc2d9f0c0117134aeee6bb6904f58855b0626775cded78caa1805c2a70101765045dabadaf1db065edbf3495ee0b41262d51273a9052de8c887bb9fded1f2f65b5e443304e96855fd1069829b804d737002d2ac0aa1226a6bc84441d292f1656c13af76539acf714434708614425f9086b8afc29bfddead3b29d69ab7b0c92e52be6e4d3196852535cf44dd522014f01dd95e2dcae51436ebeb2ca8e10364b356ac1140264ecb0e9ec4459e77dab7a40fad29ab99d71827d54ea26e85931b2848277fbbd2dfd710788ca38366502625454b16c7bcb83eb397898fe3580ce003d3e095b2238a1bc1f45fbbfafa5e6583820aea50ccb8b7f56d3303a2cddacf1ff1dd00fc00af5190bf95353dd163069e46eb03db767f21ebe6bce4f6f31810e54ea84d4451923c7a4fe6ede3e47b0e67a7a740aa776ca3beebe34f23cc90ca08c89d9df1f22ff2dc6238835d934e58a7ad29ea60406f456a7712bfd94bb7a13538d2e04ac7a9849cdfba3d12d8015b8ee60aba3261b54343cff9d34de2309a5118c3878f5f0edbf7e775d94606cb69e87fb67768c42438fbd9e1f079c103728772e3ea4190a5eac27cd052ebcc1719c5da9cc9ffc4ed5bc3c8ce32643d9ba231192d76f8a999560896445c0c17c42cb2dfec835b5bdfa77d59af92b1706cdfea770c9150bdcab213bbe61c933603d99b673fe747b5d7ae8a176bf44a1c0e941f85e7bdfced2fde15e18024562b920fa193c9c4065b7578ff0ea421b22e58f9aa7e855ca7f60e7cdc78a0ddf593895fabb0923cc4f8f390c4d21d45dd785cefadedafc5c8d3d939077e7491c11b41b3c009ee7ac4fe4756e95adc0cae255720c01f4ac9f247f6fda5767880ca88a15c29483ba6441f74946b3e5ef55fd527a146224ed84e397237d1afb6b60c4bcd3a58ffc14adb750b48af817cd548cc2f0f79747f99ce0d7dc18db245ec0a8d1adec5a6df3f4c5bfbb6cc956c96a0f858834aaa282332dfd11dade65338094eb40cc9c276d6728d9838629928e94ce32d1fb564915d4ae84dec3aa65a7edbd7cbfc6251c1e752302b9ad02123b59059f72ca742cdf4e0221ec66e38d87b67de50bc37f1fd01dbe5705a1ba2bb733fe8555b7009e93ee2515d45fc92b29a75b89c688f570dd2fba6d0d3cfc9a3b078342166913b27e16d95711737b69f4a0aa7ec1f4721dce93c13fa335fff08790bddfe1639269ad2b46415623fe0af8f89db5851ac9a359b08785cff8973d3e42490fa7419483ef637cdc90a86d25a1503e479ae9ec38bf7dcc1b5a96ef43b5e3db49137f90faa6b06b8c8cc0ebd8e3c29cff882cb35fdc8436a56ae3272259568dcedbf361e50b8ec0386302be4c764c79fc8498a23e842d6bb515a7fd034eb79eb4f884581ab7a1d1b38a4355749e898b46a7f9599086ef2f0439e8e6c663d829981cce129e3d064577f0d7fe2966b8154280bf343920000000000000000"
+  expectTrueWord: "0x0000000000000000000000000000000000000000000000000000000000000001"
+  expectFalseWord: "0x0000000000000000000000000000000000000000000000000000000000000000"
+tasks:
+  - name: check_clients_are_healthy
+    id: client_check
+    title: "Check participating EL and CL clients are healthy"
+    timeout: 5m
+    configVars:
+      minClientCount: "minClientCount"
+
+  - name: get_consensus_specs
+    id: get_specs
+    title: "Fetch active consensus chain specification"
+
+  - name: check_consensus_slot_range
+    title: "Wait for HEZE_FORK_EPOCH activation"
+    timeout: 30m
+    configVars:
+      minEpochNumber: "tasks.get_specs.outputs.specs.HEZE_FORK_EPOCH"
+
+  - name: check_eth_config
+    title: "Confirm eth_config exposes consistent Bogota system contracts"
+    timeout: 5m
+    config:
+      failOnMismatch: true
+      excludeSyncingClients: true
+
+  - name: run_shell
+    title: "Verify exact EIP-8483 predeploy bytecodes and cleared slot-0 inhibitors on all EL clients"
+    timeout: 5m
+    config:
+      shell: "bash"
+      envVars:
+        GOOD_CLIENTS: "tasks.client_check.outputs.goodClients"
+        VALIDATOR_ADDR: "validatorPqContract"
+        BUILDER_ADDR: "builderPqContract"
+        VERIFIER_ADDR: "leanXmssVerifierContract"
+        VALIDATOR_BYTES: "validatorRuntimeBytes"
+        VALIDATOR_SHA256: "validatorRuntimeSha256"
+        BUILDER_BYTES: "builderRuntimeBytes"
+        BUILDER_SHA256: "builderRuntimeSha256"
+        VERIFIER_BYTES: "verifierRuntimeBytes"
+        VERIFIER_SHA256: "verifierRuntimeSha256"
+      command: |
+        set -euo pipefail
+        node - <<'NODE'
+        const crypto = require("crypto");
+
+        const clients = JSON.parse(process.env.GOOD_CLIENTS || "[]");
+        if (!Array.isArray(clients) || clients.length === 0) {
+          console.error("FAIL: no healthy clients reported");
+          process.exit(1);
+        }
+
+        const predeploys = [
+          {
+            name: "validator_pq_reg",
+            addr: JSON.parse(process.env.VALIDATOR_ADDR),
+            bytes: Number(JSON.parse(process.env.VALIDATOR_BYTES)),
+            sha256: JSON.parse(process.env.VALIDATOR_SHA256).toLowerCase(),
+            checkInhibitor: true,
+          },
+          {
+            name: "builder_pq_reg",
+            addr: JSON.parse(process.env.BUILDER_ADDR),
+            bytes: Number(JSON.parse(process.env.BUILDER_BYTES)),
+            sha256: JSON.parse(process.env.BUILDER_SHA256).toLowerCase(),
+            checkInhibitor: true,
+          },
+          {
+            name: "leanxmss_verifier",
+            addr: JSON.parse(process.env.VERIFIER_ADDR),
+            bytes: Number(JSON.parse(process.env.VERIFIER_BYTES)),
+            sha256: JSON.parse(process.env.VERIFIER_SHA256).toLowerCase(),
+            checkInhibitor: false,
+          },
+        ];
+
+        const zeroWord = "0x" + "0".repeat(64);
+
+        async function rpc(url, method, params) {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+          const body = await res.json();
+          if (body.error) throw new Error(`${method} error from ${url}: ${body.error.message}`);
+          return body.result;
+        }
+
+        (async () => {
+          for (const c of clients) {
+            if (!c.elRpcUrl) continue;
+            for (const p of predeploys) {
+              const codeHex = String(await rpc(c.elRpcUrl, "eth_getCode", [p.addr, "latest"]) || "");
+              const raw = Buffer.from(codeHex.replace(/^0x/, ""), "hex");
+              const digest = crypto.createHash("sha256").update(raw).digest("hex");
+              if (raw.length !== p.bytes || digest !== p.sha256) {
+                console.error(
+                  `FAIL: ${c.name} ${p.name} (${p.addr}) code mismatch: ` +
+                  `len=${raw.length} (want ${p.bytes}), sha256=${digest} (want ${p.sha256})`
+                );
+                process.exit(1);
+              }
+              console.log(`OK: ${c.name} ${p.name} (${p.addr}) len=${raw.length} sha256=${digest}`);
+
+              if (p.checkInhibitor) {
+                const slot0 = String(await rpc(c.elRpcUrl, "eth_getStorageAt", [p.addr, "0x0", "latest"]) || "").toLowerCase();
+                if (slot0 !== zeroWord) {
+                  console.error(`FAIL: ${c.name} ${p.name} slot 0 inhibitor is non-zero: ${slot0}`);
+                  process.exit(1);
+                }
+                console.log(`OK: ${c.name} ${p.name} slot 0 inhibitor cleared (${slot0})`);
+              }
+            }
+          }
+        })().catch((err) => {
+          console.error("FAIL:", err);
+          process.exit(1);
+        });
+        NODE
+
+  - name: run_tasks_concurrent
+    title: "Verify EIP-8483 fee getters (0.0005 ETH) and standalone leanXMSS verifier across all EL clients"
+    timeout: 10m
+    config:
+      tasks:
+        - name: check_eth_call
+          id: query_validator_pq_fee
+          title: "Verify validator PQ registration fee getter returns 0.0005 ETH"
+          timeout: 5m
+          config:
+            failOnMismatch: true
+          configVars:
+            callAddress: "validatorPqContract"
+            ethCallData: "feeQueryCalldata"
+            expectResult: "expectedFeeHex"
+        - name: check_eth_call
+          id: query_builder_pq_fee
+          title: "Verify builder PQ registration fee getter returns 0.0005 ETH"
+          timeout: 5m
+          config:
+            failOnMismatch: true
+          configVars:
+            callAddress: "builderPqContract"
+            ethCallData: "feeQueryCalldata"
+            expectResult: "expectedFeeHex"
+        - name: check_eth_call
+          id: verify_leanxmss_valid
+          title: "Verify standalone leanXMSS verifier accepts valid lean-xmss@627950c proof"
+          timeout: 5m
+          config:
+            failOnMismatch: true
+          configVars:
+            callAddress: "leanXmssVerifierContract"
+            ethCallData: "validVerifyCalldata"
+            expectResult: "expectTrueWord"
+        - name: check_eth_call
+          id: verify_leanxmss_invalid
+          title: "Verify standalone leanXMSS verifier rejects mutated proof"
+          timeout: 5m
+          config:
+            failOnMismatch: true
+          configVars:
+            callAddress: "leanXmssVerifierContract"
+            ethCallData: "invalidVerifyCalldata"
+            expectResult: "expectFalseWord"
+
+  - name: check_consensus_validator_status
+    title: "Confirm at least one active 0x02 compounding validator is eligible for EIP-8483 registration"
+    timeout: 10m
+    config:
+      validatorStatus:
+        - active_ongoing
+      withdrawalCredsPrefix: "0x02"
+      minValidatorBalance: 32000000000
+      failOnCheckMiss: true
+
+  - name: run_tasks_concurrent
+    title: "Verify chain finality and zero head forks after EIP-8483 checks"
+    timeout: 15m
+    config:
+      tasks:
+        - name: check_consensus_finality
+          title: "Check consensus finality remains healthy"
+          config:
+            minFinalizedEpochs: 2
+            maxUnfinalizedEpochs: 2
+        - name: check_consensus_attestation_stats
+          title: "Check attestation participation meets SLA"
+          config:
+            minTargetPercent: 95
+            maxTargetPercent: 100
+            minHeadPercent: 80
+        - name: check_consensus_forks
+          title: "Check zero sustained forks"
+          config:
+            minCheckEpochCount: 1
+            maxForkDistance: 1
+            maxForkCount: 0

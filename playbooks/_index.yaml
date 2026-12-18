@@ -1,8 +1,8 @@
 # Auto-generated playbook index
-# Generated: 2026-12-04T21:32:01Z
+# Generated: 2026-12-18T22:38:14Z
 # DO NOT EDIT MANUALLY - regenerate via `make generate-playbook-index`.
 
-generated: 2026-12-04T21:32:01Z
+generated: 2026-12-18T22:38:14Z
 folders:
   - path: api-compatibility
     name: API Compatibility
@@ -50,6 +50,17 @@ folders:
       Includes builder lifecycle, builder deposit spam, and regression tests
       for the `process_previous_payload` ordering rule that affects how
       EL-triggered exits interact with voluntary exits and slashings.
+  - path: hegota-dev
+    name: Hegota (Heze / Bogota)
+    description: |-
+      Hegota-fork (CL Heze + EL Bogota) test suite targeting hegota-devnet-1
+      (consensus-specs v1.7.0, leanVM bindings-v0.25.0, sys-asm@38c6ece0).
+
+      Covers the joint Gloas/Amsterdam to Heze/Bogota fork transition, EIP-8483
+      post-quantum registration and standalone leanXMSS verifier predeploys,
+      EIP-8365 post-Heze 0x00 BLS deposit rejection, EIP-8141 frame transaction
+      readiness, and Bogota EL opcode and precompile checks (EIP-7851, EIP-8151,
+      EIP-8565, EIP-8163).
   - path: pectra-dev
     name: Pectra (Electra + Prague)
     description: |-
@@ -1074,6 +1085,125 @@ playbooks:
       - kurtosis
       - high-gas
     timeout: 2h
+  - file: hegota-dev/eip7851-8151-8565-check.yaml
+    id: eip7851-8151-8565-check
+    name: Bogota EL EIPs check (EIP-7851, EIP-8151, EIP-8565, EIP-8163)
+    description: |-
+      Exercises the Bogota execution-layer opcodes and precompile changes live on
+      hegota-devnet-1 after HEZE_FORK_EPOCH activation:
+
+      - EIP-7851 (SETSELFDELEGATE 0xA7 in initcode): deploys an initcode contract
+        calling SETSELFDELEGATE with a non-zero target and verifies every EL client
+        stores the 23-byte ECDSA-disabled indicator (0xef0101 || target); also
+        verifies SETSELFDELEGATE with address(0) reverts.
+      - EIP-8151 (ecRecover 2800 gas base cost): deploys a probe contract that
+        STATICCALLs 0x01 with empty input at 2800 gas (must succeed) and 2799 gas
+        (must halt OOG) and checks cross-client parity via check_eth_call.
+      - EIP-8565 (VOUCH 0xA5) and EIP-8163 (EXTENSION 0xAE reserved): deploys a
+        probe contract that verifies VOUCH succeeds in a normal call, halts in a
+        STATICCALL context, and 0xAE halts as an invalid opcode.
+    version: 1.0.0
+    tags:
+      - hegota
+      - bogota
+      - eip-7851
+      - eip-8151
+      - eip-8565
+      - eip-8163
+      - execution
+    timeout: 1h
+  - file: hegota-dev/eip8141-frame-tx-check.yaml
+    id: eip8141-frame-tx-check
+    name: EIP-8141 frame transaction activation and EL readiness check
+    description: |-
+      Validates EIP-8141 (type 0x06 frame transactions) activation on hegota-devnet-1
+      after HEZE_FORK_EPOCH:
+
+      - verifies EL eth_config parity across all healthy execution clients
+      - probes every healthy EL client via eth_sendRawTransaction with a minimal
+        syntactically-framed type-0x06 RLP envelope to confirm the client decodes
+        type 0x06 transactions instead of rejecting them as an unsupported tx type
+      - optionally runs the embedded spamoor frametx scenario when runSpamoorFrameTx
+        is enabled (requires spamoor updated past v1.2.5 to hegota-devnet-1 EIP-8141:
+        RLP + SHAKE256/320 40-byte sighash, 160-bit 6772-byte leanSPHINCS, 9000 base gas)
+      - confirms finality and zero sustained consensus forks remain intact
+    version: 1.0.0
+    tags:
+      - hegota
+      - bogota
+      - eip-8141
+      - frame-tx
+      - execution
+    timeout: 1h
+  - file: hegota-dev/eip8365-bls-deposit-guard.yaml
+    id: eip8365-bls-deposit-guard
+    name: EIP-8365 post-Heze 0x00 BLS deposit rejection and 0x02 control check
+    description: |-
+      Validates EIP-8365 on hegota-devnet-1 after HEZE_FORK_EPOCH:
+
+      - generates a funded child wallet and two fresh mnemonics (control 0x02 and blocked 0x00)
+      - resolves the active deposit contract from config override or consensus chain specs
+      - submits a control 0x02 compounding deposit via EIP-6110 and confirms normal validator onboarding
+      - submits a post-Heze 0x00 BLS withdrawal-credential deposit and confirms consensus
+        processing skips creation of a new 0x00 validator without stalling finality
+      - checks that chain finality, attestation participation, and fork-choice remain clean
+    version: 1.0.0
+    tags:
+      - hegota
+      - heze
+      - eip-8365
+      - deposits
+      - consensus
+      - security
+    timeout: 1h
+  - file: hegota-dev/eip8483-pq-predeploys-check.yaml
+    id: eip8483-pq-predeploys-check
+    name: EIP-8483 post-quantum predeploys, verifier, and state check
+    description: |-
+      Validates all three canonical EIP-8483 predeploys on hegota-devnet-1
+      (sys-asm@38c6ece0, EIPs@113fd339, ethereum-genesis-generator:6.2.15):
+
+      - Validator PQ registration contract (0x8874C93c00294137fc7f76089058d1cdf40A8483,
+        570-byte runtime, 2394-byte reg / 128-byte consolidation, 0.0005 ETH fixed fee)
+      - Builder PQ registration contract (0xB02e5E352e1aBbD14eBB6968110CAc90270b8483,
+        504-byte runtime, 2352-byte reg, 0.0005 ETH fixed fee)
+      - Standalone leanXMSS verifier (0x0435CdB9d078c10dD7bf49838f916C1A260c8483,
+        908-byte runtime, verify(bytes,bytes,bytes) selector 0xde8f50a1)
+
+      Checks exact bytecode sizes and SHA-256 digests across every healthy EL client,
+      verifies slot-0 inhibitor is cleared (0) post-Heze, confirms constant 0.0005 ETH
+      fee getter return values, exercises the standalone leanXMSS verifier with both a
+      valid lean-xmss@627950c proof and a 1-bit mutated proof, confirms active 0x02
+      validators exist, and asserts finality and zero sustained forks.
+    version: 1.0.0
+    tags:
+      - hegota
+      - heze
+      - bogota
+      - eip-8483
+      - pq
+      - leanxmss
+      - system-contracts
+    timeout: 1h
+  - file: hegota-dev/hegota-fork-transition.yaml
+    id: hegota-fork-transition
+    name: Hegota (Gloas/Amsterdam -> Heze/Bogota) fork transition check
+    description: |-
+      Verifies a clean joint CL and EL fork transition on hegota-devnet-1:
+
+      - confirms EL eth_config parity across all participating execution clients
+      - verifies client readiness and sync state prior to activation
+      - waits for HEZE_FORK_EPOCH activation
+      - re-verifies EL eth_config parity after Heze/Bogota activation
+      - asserts finality advances without head forks or attestation participation drops
+    version: 1.0.0
+    tags:
+      - hegota
+      - heze
+      - bogota
+      - fork-transition
+      - stability
+    timeout: 1h
   - file: pectra-dev/blockhash-test-with-rpc-call.yaml
     id: blockhash-test
     name: BLOCKHASH / EIP-2935 RPC consistency test

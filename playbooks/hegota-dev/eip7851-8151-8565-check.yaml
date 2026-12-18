@@ -1,0 +1,212 @@
+id: eip7851-8151-8565-check
+name: "Bogota EL EIPs check (EIP-7851, EIP-8151, EIP-8565, EIP-8163)"
+description: |
+  Exercises the Bogota execution-layer opcodes and precompile changes live on
+  hegota-devnet-1 after HEZE_FORK_EPOCH activation:
+
+  - EIP-7851 (SETSELFDELEGATE 0xA7 in initcode): deploys an initcode contract
+    calling SETSELFDELEGATE with a non-zero target and verifies every EL client
+    stores the 23-byte ECDSA-disabled indicator (0xef0101 || target); also
+    verifies SETSELFDELEGATE with address(0) reverts.
+  - EIP-8151 (ecRecover 2800 gas base cost): deploys a probe contract that
+    STATICCALLs 0x01 with empty input at 2800 gas (must succeed) and 2799 gas
+    (must halt OOG) and checks cross-client parity via check_eth_call.
+  - EIP-8565 (VOUCH 0xA5) and EIP-8163 (EXTENSION 0xAE reserved): deploys a
+    probe contract that verifies VOUCH succeeds in a normal call, halts in a
+    STATICCALL context, and 0xAE halts as an invalid opcode.
+version: 1.0.0
+tags: [hegota, bogota, eip-7851, eip-8151, eip-8565, eip-8163, execution]
+timeout: 1h
+config:
+  minClientCount: 2
+  walletPrivkey: ""
+  walletSeed: "hegota-bogota-el-eips"
+  # EIP-7851 valid initcode: PUSH20 0x0000...dead, SETSELFDELEGATE (0xA7)
+  eip7851ValidInitcode: "0x73000000000000000000000000000000000000deada7"
+  eip7851ExpectedCode: "0xef0101000000000000000000000000000000000000dead"
+  # EIP-7851 invalid initcode: PUSH0, SETSELFDELEGATE (delegate_address == 0 must halt)
+  eip7851ZeroInitcode: "0x5fa7"
+  # EIP-8151 probe: 9-byte deploy wrapper + 30-byte runtime checking STATICCALL(2800, 0x01) == 1
+  # and STATICCALL(2799, 0x01) == 0, returning (ok2800 << 8) | ok2799 == 0x0100.
+  eip8151ProbeInitcode: "0x601e8060095f395ff35f5f5f5f6001610af0fa60081b5f5f5f5f6001610aeffa175f5260205ff3"
+  eip8151ExpectedResult: "0x0000000000000000000000000000000000000000000000000000000000000100"
+  # EIP-8565 + EIP-8163 probe: 9-byte deploy wrapper + 63-byte runtime:
+  # - calldatasize == 0: executes VOUCH(0x42, 1), STATICCALLs self with 1 byte (static VOUCH -> 0),
+  #   STATICCALLs self with 2 bytes (0xAE EXTENSION -> 0), returns 0x010000 | (staticVouchOk << 8) | extOk.
+  eip8565ProbeInitcode: "0x603f8060095f395ff33660011460365736600214603d5760016042a55f5f60015f3061c350fa60081b5f5f60025f3061c350fa1762010000175f5260205ff35b60016042a5005bae"
+  eip8565ExpectedResult: "0x0000000000000000000000000000000000000000000000000000000000010000"
+tasks:
+  - name: check_clients_are_healthy
+    id: client_check
+    title: "Check participating EL and CL clients are healthy"
+    timeout: 5m
+    configVars:
+      minClientCount: "minClientCount"
+
+  - name: get_consensus_specs
+    id: get_specs
+    title: "Fetch active consensus chain specification"
+
+  - name: check_consensus_slot_range
+    title: "Wait for HEZE_FORK_EPOCH activation"
+    timeout: 30m
+    configVars:
+      minEpochNumber: "tasks.get_specs.outputs.specs.HEZE_FORK_EPOCH"
+
+  - name: check_eth_config
+    title: "Verify eth_config parity across all EL clients after Bogota activation"
+    timeout: 5m
+    config:
+      failOnMismatch: true
+      excludeSyncingClients: true
+
+  - name: generate_child_wallet
+    id: probe_wallet
+    title: "Generate funded child wallet for Bogota EL probe deployments"
+    config:
+      prefundMinBalance: 1000000000000000000 # 1 ETH
+    configVars:
+      privateKey: "walletPrivkey"
+      walletSeed: "walletSeed"
+
+  - name: generate_transaction
+    id: deploy_eip7851_valid
+    title: "Deploy EIP-7851 SETSELFDELEGATE initcode contract (non-zero target)"
+    timeout: 5m
+    config:
+      contractDeployment: true
+      gasLimit: 200000
+      awaitReceipt: true
+      failOnReject: true
+    configVars:
+      privateKey: "tasks.probe_wallet.outputs.childWallet.privkey"
+      callData: "eip7851ValidInitcode"
+
+  - name: run_shell
+    title: "Verify EIP-7851 deposited 0xef0101 delegation indicator across all healthy EL clients"
+    timeout: 5m
+    config:
+      shell: "bash"
+      envVars:
+        GOOD_CLIENTS: "tasks.client_check.outputs.goodClients"
+        CONTRACT_ADDR: "tasks.deploy_eip7851_valid.outputs.contractAddress"
+        EXPECTED_CODE: "eip7851ExpectedCode"
+      command: |
+        set -euo pipefail
+        node - <<'NODE'
+        const clients = JSON.parse(process.env.GOOD_CLIENTS || "[]");
+        const addr = JSON.parse(process.env.CONTRACT_ADDR);
+        const expected = JSON.parse(process.env.EXPECTED_CODE).toLowerCase();
+
+        if (!addr || addr === "0x0000000000000000000000000000000000000000") {
+          console.error("FAIL: empty contract address from deploy_eip7851_valid");
+          process.exit(1);
+        }
+
+        async function rpc(url, method, params) {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+          return await res.json();
+        }
+
+        (async () => {
+          for (const c of clients) {
+            if (!c.elRpcUrl) continue;
+            let got = "";
+            for (let attempt = 0; attempt < 5; attempt++) {
+              const resp = await rpc(c.elRpcUrl, "eth_getCode", [addr, "latest"]);
+              got = String(resp.result || "").toLowerCase();
+              if (got === expected) break;
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+            if (got !== expected) {
+              console.error(`FAIL: ${c.name} eth_getCode(${addr}) = ${got}, want ${expected}`);
+              process.exit(1);
+            }
+            console.log(`OK: ${c.name} eth_getCode(${addr}) == ${expected}`);
+          }
+        })().catch((err) => {
+          console.error("FAIL:", err);
+          process.exit(1);
+        });
+        NODE
+
+  - name: generate_transaction
+    id: deploy_eip7851_zero
+    title: "Verify EIP-7851 SETSELFDELEGATE with address(0) reverts"
+    timeout: 5m
+    config:
+      contractDeployment: true
+      gasLimit: 100000
+      awaitReceipt: true
+      failOnSuccess: true
+    configVars:
+      privateKey: "tasks.probe_wallet.outputs.childWallet.privkey"
+      callData: "eip7851ZeroInitcode"
+
+  - name: generate_transaction
+    id: deploy_eip8151_probe
+    title: "Deploy EIP-8151 ecRecover 2800 gas probe contract"
+    timeout: 5m
+    config:
+      contractDeployment: true
+      gasLimit: 200000
+      awaitReceipt: true
+      failOnReject: true
+    configVars:
+      privateKey: "tasks.probe_wallet.outputs.childWallet.privkey"
+      callData: "eip8151ProbeInitcode"
+
+  - name: check_eth_call
+    title: "Verify EIP-8151 ecRecover succeeds at 2800 gas and halts OOG at 2799 gas"
+    timeout: 5m
+    config:
+      ethCallData: "0x"
+      failOnMismatch: true
+    configVars:
+      callAddress: "tasks.deploy_eip8151_probe.outputs.contractAddress"
+      expectResult: "eip8151ExpectedResult"
+
+  - name: generate_transaction
+    id: deploy_eip8565_probe
+    title: "Deploy EIP-8565 VOUCH (0xA5) and EIP-8163 EXTENSION (0xAE) probe contract"
+    timeout: 5m
+    config:
+      contractDeployment: true
+      gasLimit: 200000
+      awaitReceipt: true
+      failOnReject: true
+    configVars:
+      privateKey: "tasks.probe_wallet.outputs.childWallet.privkey"
+      callData: "eip8565ProbeInitcode"
+
+  - name: check_eth_call
+    title: "Verify EIP-8565 VOUCH normal/static semantics and EIP-8163 0xAE invalid opcode"
+    timeout: 5m
+    config:
+      ethCallData: "0x"
+      failOnMismatch: true
+    configVars:
+      callAddress: "tasks.deploy_eip8565_probe.outputs.contractAddress"
+      expectResult: "eip8565ExpectedResult"
+
+  - name: run_tasks_concurrent
+    title: "Verify chain finality and zero head forks after Bogota EL checks"
+    timeout: 15m
+    config:
+      tasks:
+        - name: check_consensus_finality
+          title: "Check consensus finality remains healthy"
+          config:
+            minFinalizedEpochs: 2
+            maxUnfinalizedEpochs: 2
+        - name: check_consensus_forks
+          title: "Check zero sustained forks"
+          config:
+            minCheckEpochCount: 1
+            maxForkDistance: 1
+            maxForkCount: 0

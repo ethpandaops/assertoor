@@ -1,0 +1,187 @@
+id: eip8141-frame-tx-check
+name: "EIP-8141 frame transaction activation and EL readiness check"
+description: |
+  Validates EIP-8141 (type 0x06 frame transactions) activation on hegota-devnet-1
+  after HEZE_FORK_EPOCH:
+
+  - verifies EL eth_config parity across all healthy execution clients
+  - probes every healthy EL client via eth_sendRawTransaction with a minimal
+    syntactically-framed type-0x06 RLP envelope to confirm the client decodes
+    type 0x06 transactions instead of rejecting them as an unsupported tx type
+  - optionally runs the embedded spamoor frametx scenario when runSpamoorFrameTx
+    is enabled (requires spamoor updated past v1.2.5 to hegota-devnet-1 EIP-8141:
+    RLP + SHAKE256/320 40-byte sighash, 160-bit 6772-byte leanSPHINCS, 9000 base gas)
+  - confirms finality and zero sustained consensus forks remain intact
+version: 1.0.0
+tags: [hegota, bogota, eip-8141, frame-tx, execution]
+timeout: 1h
+config:
+  minClientCount: 2
+  walletPrivkey: ""
+  # Set to true once Assertoor's embedded spamoor dependency is bumped from v1.2.5
+  # (bogota-devnet-3 EIP-8141) to hegota-devnet-1 EIP-8141 (RLP + SHAKE256/320).
+  runSpamoorFrameTx: false
+  spamoorTotalCount: 20
+  spamoorThroughput: 5
+tasks:
+  - name: check_clients_are_healthy
+    id: client_check
+    title: "Check participating EL and CL clients are healthy"
+    timeout: 5m
+    configVars:
+      minClientCount: "minClientCount"
+
+  - name: get_consensus_specs
+    id: get_specs
+    title: "Fetch active consensus chain specification"
+
+  - name: check_consensus_slot_range
+    title: "Wait for HEZE_FORK_EPOCH activation"
+    timeout: 30m
+    configVars:
+      minEpochNumber: "tasks.get_specs.outputs.specs.HEZE_FORK_EPOCH"
+
+  - name: check_eth_config
+    id: eth_config_check
+    title: "Verify eth_config parity across all EL clients after Bogota activation"
+    timeout: 5m
+    config:
+      failOnMismatch: true
+      excludeSyncingClients: true
+
+  - name: run_shell
+    title: "Probe type 0x06 frame transaction recognition across all healthy EL clients"
+    timeout: 5m
+    config:
+      shell: "bash"
+      envVars:
+        GOOD_CLIENTS: "tasks.client_check.outputs.goodClients"
+        DEPOSIT_CHAIN_ID: "tasks.get_specs.outputs.specs.DEPOSIT_CHAIN_ID"
+      command: |
+        set -euo pipefail
+        node - <<'NODE'
+        const clients = JSON.parse(process.env.GOOD_CLIENTS || "[]");
+        const chainIdRaw = JSON.parse(process.env.DEPOSIT_CHAIN_ID || "0");
+        const chainId = BigInt(chainIdRaw);
+
+        if (!Array.isArray(clients) || clients.length === 0) {
+          console.error("FAIL: no healthy clients reported");
+          process.exit(1);
+        }
+
+        function rlpInt(n) {
+          if (n === 0n) return Buffer.alloc(0);
+          let hex = n.toString(16);
+          if (hex.length % 2 !== 0) hex = "0" + hex;
+          return Buffer.from(hex, "hex");
+        }
+
+        function rlpBytes(buf) {
+          if (buf.length === 1 && buf[0] < 0x80) return buf;
+          if (buf.length <= 55) return Buffer.concat([Buffer.from([0x80 + buf.length]), buf]);
+          const lenBuf = rlpInt(BigInt(buf.length));
+          return Buffer.concat([Buffer.from([0xb7 + lenBuf.length]), lenBuf, buf]);
+        }
+
+        function rlpList(items) {
+          const payload = Buffer.concat(items);
+          if (payload.length <= 55) return Buffer.concat([Buffer.from([0xc0 + payload.length]), payload]);
+          const lenBuf = rlpInt(BigInt(payload.length));
+          return Buffer.concat([Buffer.from([0xf7 + lenBuf.length]), lenBuf, payload]);
+        }
+
+        // Minimal syntactically-valid EIP-8141 type 0x06 RLP envelope with an unapproved
+        // empty default frame to sender 0x00..01:
+        // 0x06 || rlp([chain_id, nonce, sender, [[mode=0, target="", gas_limit=21000, data=""]], max_priority_fee, max_fee, max_fee_per_blob_gas, blob_versioned_hashes])
+        const sender = Buffer.alloc(20);
+        sender[19] = 1;
+        const frame = rlpList([
+          rlpBytes(rlpInt(0n)),         // mode = DEFAULT
+          rlpBytes(Buffer.alloc(0)),    // target = null (sender)
+          rlpBytes(rlpInt(21000n)),     // gas_limit
+          rlpBytes(Buffer.alloc(0)),    // data
+        ]);
+        const txPayload = rlpList([
+          rlpBytes(rlpInt(chainId)),
+          rlpBytes(rlpInt(0n)),
+          rlpBytes(sender),
+          rlpList([frame]),
+          rlpBytes(rlpInt(1000000000n)),
+          rlpBytes(rlpInt(20000000000n)),
+          rlpBytes(rlpInt(0n)),
+          rlpList([]),
+        ]);
+        const rawTxHex = "0x06" + txPayload.toString("hex");
+
+        async function rpc(url, method, params) {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+          return await res.json();
+        }
+
+        (async () => {
+          for (const c of clients) {
+            if (!c.elRpcUrl) continue;
+            const resp = await rpc(c.elRpcUrl, "eth_sendRawTransaction", [rawTxHex]);
+            if (resp.result) {
+              console.error(`FAIL: ${c.name} unexpectedly accepted unapproved frame tx: ${resp.result}`);
+              process.exit(1);
+            }
+            const msg = String(resp.error?.message || "");
+            if (/transaction type not supported|unknown transaction type|unsupported tx type|invalid transaction type/i.test(msg)) {
+              console.error(`FAIL: ${c.name} does not recognize EIP-8141 type 0x06 tx: ${msg}`);
+              process.exit(1);
+            }
+            console.log(`OK: ${c.name} decoded type 0x06 frame tx and rejected as expected (${msg})`);
+          }
+        })().catch((err) => {
+          console.error("FAIL:", err);
+          process.exit(1);
+        });
+        NODE
+
+  - name: generate_child_wallet
+    id: frame_wallet
+    title: "Generate funded wallet for spamoor frametx scenario"
+    if: "runSpamoorFrameTx == true"
+    config:
+      walletSeed: "hegota-eip8141-frametx"
+      prefundMinBalance: 5000000000000000000 # 5 ETH
+    configVars:
+      privateKey: "walletPrivkey"
+
+  - name: run_spamoor_scenario
+    title: "Run spamoor frametx scenario with frame receipt verification"
+    if: "runSpamoorFrameTx == true"
+    timeout: 20m
+    config:
+      scenarioName: "frametx"
+      scenarioYaml:
+        total_count: 20
+        throughput: 5
+        max_wallets: 5
+        verify_frames: true
+        log_txs: true
+    configVars:
+      privateKey: "tasks.frame_wallet.outputs.childWallet.privkey"
+
+  - name: run_tasks_concurrent
+    title: "Verify chain finality and zero head forks after EIP-8141 checks"
+    timeout: 15m
+    config:
+      tasks:
+        - name: check_consensus_finality
+          title: "Check consensus finality remains healthy"
+          config:
+            minFinalizedEpochs: 2
+            maxUnfinalizedEpochs: 2
+        - name: check_consensus_forks
+          title: "Check zero sustained forks"
+          config:
+            minCheckEpochCount: 1
+            maxForkDistance: 1
+            maxForkCount: 0
