@@ -1,0 +1,71 @@
+id: hegota-fork-transition
+name: "Hegota (Gloas/Amsterdam -> Heze/Bogota) fork transition check"
+description: |
+  Verifies a clean joint CL and EL fork transition on hegota-devnet-1:
+
+  - confirms EL eth_config parity across all participating execution clients
+  - verifies client readiness and sync state prior to activation
+  - waits for HEZE_FORK_EPOCH activation
+  - re-verifies EL eth_config parity after Heze/Bogota activation
+  - asserts finality advances without head forks or attestation participation drops
+version: 1.0.0
+tags: [hegota, heze, bogota, fork-transition, stability]
+timeout: 1h
+config:
+  minClientCount: 2
+  minTargetPercent: 95
+  minHeadPercent: 80
+  minFinalizedEpochs: 2
+  maxUnfinalizedEpochs: 2
+tasks:
+  - name: check_clients_are_healthy
+    title: "Check participating EL and CL clients are healthy"
+    timeout: 5m
+    configVars:
+      minClientCount: "minClientCount"
+
+  - name: check_eth_config
+    title: "Verify eth_config parity across all EL clients before fork"
+    timeout: 5m
+    config:
+      failOnMismatch: true
+      excludeSyncingClients: false
+
+  - name: get_consensus_specs
+    id: get_specs
+    title: "Fetch active consensus chain specification"
+
+  - name: check_consensus_slot_range
+    title: "Wait for HEZE_FORK_EPOCH activation"
+    timeout: 30m
+    configVars:
+      minEpochNumber: "tasks.get_specs.outputs.specs.HEZE_FORK_EPOCH"
+
+  - name: check_eth_config
+    title: "Re-verify eth_config parity across all EL clients after Heze/Bogota activation"
+    timeout: 5m
+    config:
+      failOnMismatch: true
+      excludeSyncingClients: true
+
+  - name: run_tasks_concurrent
+    title: "Verify post-fork finality, attestation participation, and zero head forks"
+    timeout: 30m
+    config:
+      tasks:
+        - name: check_consensus_finality
+          title: "Check post-Heze consensus finality"
+          configVars:
+            minFinalizedEpochs: "minFinalizedEpochs"
+            maxUnfinalizedEpochs: "maxUnfinalizedEpochs"
+        - name: check_consensus_attestation_stats
+          title: "Check post-Heze attestation participation"
+          configVars:
+            minTargetPercent: "minTargetPercent"
+            minHeadPercent: "minHeadPercent"
+        - name: check_consensus_forks
+          title: "Check zero sustained consensus forks across Heze activation"
+          config:
+            minCheckEpochCount: 1
+            maxForkDistance: 1
+            maxForkCount: 0
