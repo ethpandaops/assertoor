@@ -880,7 +880,7 @@ tasks:
     script: |
       // Canonical client-type column order. Columns absent from results
       // are dropped automatically.
-      const ORDER = ['lighthouse','teku','prysm','grandine','nimbus','lodestar','caplin'];
+      const ORDER = ['lighthouse','teku','prysm','grandine','nimbus','lodestar','caplin','ethlambda'];
       const ROW_ORDER = [
         'publish_block','produce_block_v4','publish_bid','get_bid',
         'publish_envelope','get_envelope_by_block','get_envelope_by_slot',
@@ -891,7 +891,7 @@ tasks:
         'sse_execution_payload_gossip',
       ];
 
-      const SHORT = { lighthouse:'LH', teku:'Tk', prysm:'Pr', grandine:'Gr', nimbus:'Ni', lodestar:'Lo', caplin:'Ca' };
+      const SHORT = { lighthouse:'LH', teku:'Tk', prysm:'Pr', grandine:'Gr', nimbus:'Ni', lodestar:'Lo', caplin:'Ca', ethlambda:'El' };
       const EMOJI = { pass:'✅', partial:'🟡', fail:'❌', skipped:'⚪' };
       const SUP   = ['⁰','¹','²','³','⁴','⁵','⁶','⁷','⁸','⁹'];
 

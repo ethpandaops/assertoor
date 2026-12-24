@@ -62,7 +62,7 @@ var (
 			{
 				Name:        "matrixRow",
 				Type:        "object",
-				Description: "Compatibility matrix row keyed by client-type (lighthouse, teku, prysm, grandine, nimbus, lodestar).",
+				Description: "Compatibility matrix row keyed by client-type (lighthouse, teku, prysm, grandine, nimbus, lodestar, caplin, ethlambda).",
 			},
 			{
 				Name:        "passCount",

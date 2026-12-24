@@ -17,6 +17,7 @@ var (
 	TekuClient       ClientType = 5
 	GrandineClient   ClientType = 6
 	CaplinClient     ClientType = 7
+	EthlambdaClient  ClientType = 8
 )
 var clientTypePatterns = map[ClientType]*regexp.Regexp{
 	LighthouseClient: regexp.MustCompile("(?i)^Lighthouse/.*"),
@@ -26,6 +27,7 @@ var clientTypePatterns = map[ClientType]*regexp.Regexp{
 	TekuClient:       regexp.MustCompile("(?i)^teku/.*"),
 	GrandineClient:   regexp.MustCompile("(?i)^Grandine/.*"),
 	CaplinClient:     regexp.MustCompile("(?i)^Caplin/.*"),
+	EthlambdaClient:  regexp.MustCompile("(?i)^ethlambda/.*"),
 }
 
 func (client *Client) parseClientVersion(version string) {
@@ -55,6 +57,8 @@ func ParseClientType(name string) ClientType {
 		return GrandineClient
 	case "caplin":
 		return CaplinClient
+	case "ethlambda":
+		return EthlambdaClient
 	default:
 		return UnknownClient
 	}
@@ -80,6 +84,8 @@ func (clientType ClientType) String() string {
 		return "grandine"
 	case CaplinClient:
 		return "caplin"
+	case EthlambdaClient:
+		return "ethlambda"
 	default:
 		return fmt.Sprintf("unknown: %d", clientType)
 	}
