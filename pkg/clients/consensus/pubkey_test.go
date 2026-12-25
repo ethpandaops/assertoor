@@ -8,6 +8,7 @@ import (
 	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/izar"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func TestValidatorPubkey(t *testing.T) {
 		{version: spec.DataVersionPhase0, size: 48},
 		{version: spec.DataVersionFulu, size: 48},
 		{version: spec.DataVersionHeze, size: 48},
-		{version: spec.DataVersionPQ, size: 32},
+		{version: spec.DataVersionIzar, size: izar.XMSSPubKeySize},
 	}
 
 	for _, test := range tests {
@@ -39,7 +40,7 @@ func TestValidatorPubkey(t *testing.T) {
 			require.Equal(t, key[:test.size], ValidatorPubkey(validator))
 			require.Len(t, ValidatorPubkeyString(validator), 2+2*test.size)
 
-			// Requests name the validator by a 48-byte key: an XMSS key sits behind 16 zero bytes.
+			// Requests name the validator by a 48-byte key: an XMSS key sits behind zero bytes.
 			requestPubkey := ValidatorRequestPubkey(validator)
 			require.Equal(t, key[:test.size], requestPubkey[48-test.size:])
 			require.Equal(t, make([]byte, 48-test.size), requestPubkey[:48-test.size])
@@ -68,7 +69,7 @@ func TestValidatorPubkey(t *testing.T) {
 }
 
 func TestBuilderAndHeaderEncoding(t *testing.T) {
-	for _, version := range []spec.DataVersion{spec.DataVersionGloas, spec.DataVersionHeze, spec.DataVersionPQ} {
+	for _, version := range []spec.DataVersion{spec.DataVersionGloas, spec.DataVersionHeze, spec.DataVersionIzar} {
 		t.Run(version.String(), func(t *testing.T) {
 			builder := &all.Builder{Version: version, PublicKey: all.PubKey{1, 2, 3}}
 
@@ -89,14 +90,14 @@ func TestBuilderAndHeaderEncoding(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, string(encoded), `"slot":"5"`)
 
-			// The signature is encoded in the size of its fork: BLS before pq, XMSS from pq onwards.
+			// The signature is encoded in the size of its fork: BLS before izar, XMSS from izar onwards.
 			decoded := struct {
 				Signature string `json:"signature"`
 			}{}
 			require.NoError(t, json.Unmarshal(encoded, &decoded))
 
 			signatureSize := 96
-			if version == spec.DataVersionPQ {
+			if version == spec.DataVersionIzar {
 				signatureSize = len(header.Signature)
 			}
 
