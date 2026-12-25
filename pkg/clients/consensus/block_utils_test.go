@@ -82,7 +82,7 @@ func TestBlockPayloadSource(t *testing.T) {
 
 	// From gloas onwards the payload and requests are part of the envelope and
 	// the commitments are part of the bid.
-	for _, version := range []spec.DataVersion{spec.DataVersionGloas, spec.DataVersionHeze, spec.DataVersionPQ} {
+	for _, version := range []spec.DataVersion{spec.DataVersionGloas, spec.DataVersionHeze, spec.DataVersionIzar} {
 		t.Run(version.String(), func(t *testing.T) {
 			block := testBlock(version, &all.BeaconBlockBody{
 				SignedExecutionPayloadBid: &all.SignedExecutionPayloadBid{
