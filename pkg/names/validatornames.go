@@ -113,7 +113,7 @@ func (vn *ValidatorNames) parseNamesMap(names map[string]string) int {
 			continue
 		}
 
-		maxIdx := minIdx + 1
+		maxIdx := minIdx
 		if len(rangeParts) > 1 {
 			maxIdx, err = strconv.ParseUint(rangeParts[1], 10, 64)
 			if err != nil {
@@ -169,30 +169,7 @@ func (vn *ValidatorNames) loadFromRangesAPI(apiURL string) error {
 		return fmt.Errorf("error parsing validator ranges response: %v", err)
 	}
 
-	nameCount := 0
-
-	for rangeStr, name := range rangesResponse.Ranges {
-		rangeParts := strings.Split(rangeStr, "-")
-
-		minIdx, err := strconv.ParseUint(rangeParts[0], 10, 64)
-		if err != nil {
-			continue
-		}
-
-		maxIdx := minIdx + 1
-		if len(rangeParts) > 1 {
-			maxIdx, err = strconv.ParseUint(rangeParts[1], 10, 64)
-			if err != nil {
-				continue
-			}
-		}
-
-		for idx := minIdx; idx <= maxIdx; idx++ {
-			vn.names[idx] = name
-			nameCount++
-		}
-	}
-
+	nameCount := vn.parseNamesMap(rangesResponse.Ranges)
 	vn.logger.Infof("loaded %v validator names from inventory api (%v)", nameCount, getRedactedURL(apiURL))
 
 	return nil
