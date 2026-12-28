@@ -7,6 +7,8 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
@@ -125,5 +127,29 @@ func TestAncestorRootAtSlot(t *testing.T) {
 		if !found || dependent != test.wantDependent || target != test.wantTarget {
 			t.Errorf("%v: epochBoundaryRoots = %x/%x/%v, want %x/%x", test.name, dependent[:1], target[:1], found, test.wantDependent[:1], test.wantTarget[:1])
 		}
+	}
+}
+
+// From izar onwards only the epoch's attesting set has a duty, so participation
+// has to be measured against it rather than against every active validator.
+func TestNewAttesterDutiesCountsValidatorsWithDuty(t *testing.T) {
+	validators := map[phase0.ValidatorIndex]*v1all.Validator{}
+	for index, balance := range []phase0.Gwei{32, 2048, 64, 8192} {
+		validators[phase0.ValidatorIndex(index)] = &v1all.Validator{
+			Validator: &all.Validator{EffectiveBalance: balance},
+		}
+	}
+
+	duties := (&Task{}).newAttesterDuties([]*v1.BeaconCommittee{
+		{Slot: 32, Index: 0, Validators: []phase0.ValidatorIndex{3}},
+		{Slot: 33, Index: 0, Validators: []phase0.ValidatorIndex{0}},
+	}, validators)
+
+	if duties.validatorCount != 2 {
+		t.Errorf("validatorCount = %d, want 2", duties.validatorCount)
+	}
+
+	if duties.validatorBalance != 8224 {
+		t.Errorf("validatorBalance = %d, want 8224", duties.validatorBalance)
 	}
 }
