@@ -84,6 +84,8 @@ func TestParseRequestPubkey(t *testing.T) {
 				parsed, err := ParseRequestPubkey(input)
 				require.NoError(t, err)
 				require.Equal(t, expected, parsed)
+				require.True(t, MatchesPubkey(input, expected))
+				require.False(t, MatchesPubkey(input, phase0.BLSPubKey{1}))
 			}
 		})
 	}
@@ -91,6 +93,7 @@ func TestParseRequestPubkey(t *testing.T) {
 	for _, input := range []string{"", "0x", "0x1234", "0xzz", hexKey(32), hexKey(49)} {
 		_, err := ParseRequestPubkey(input)
 		require.Error(t, err, input)
+		require.False(t, MatchesPubkey(input, phase0.BLSPubKey{}), input)
 	}
 }
 

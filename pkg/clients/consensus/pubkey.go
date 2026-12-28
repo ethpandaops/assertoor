@@ -66,6 +66,13 @@ func ParseRequestPubkey(pubkey string) (phase0.BLSPubKey, error) {
 	}
 }
 
+// MatchesPubkey reports whether a hex encoded public key, in either form that
+// ParseRequestPubkey takes, names the given key.
+func MatchesPubkey(pubkey string, requestPubkey phase0.BLSPubKey) bool {
+	parsed, err := ParseRequestPubkey(pubkey)
+	return err == nil && parsed == requestPubkey
+}
+
 // ValidatorRequestPubkey returns the public key that execution layer requests
 // name a validator by.
 func ValidatorRequestPubkey(validator *all.Validator) phase0.BLSPubKey {

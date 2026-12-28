@@ -613,7 +613,7 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 
 				// A head vote matches the latest block at or before the attested slot.
 				// That is the parent only when the attestation is included one slot
-				// later; PQ needs at least two (MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+				// later.
 				headRoot, found := ancestorRootAtSlot(consensusBlockCache, *parentRoot, attData.Slot)
 				if found && bytes.Equal(attData.BeaconBlockRoot[:], headRoot[:]) {
 					if isNextEpoch {

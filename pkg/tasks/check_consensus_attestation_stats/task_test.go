@@ -92,7 +92,7 @@ func TestAncestorRootAtSlot(t *testing.T) {
 		want       phase0.Root
 		found      bool
 	}{
-		// Inclusion delay 2 (PQ): an attestation for slot 6 included in the
+		// Inclusion delay 2: an attestation for slot 6 included in the
 		// block after 7 must match slot 6, not the parent at slot 7.
 		{from: 7, slot: 6, want: roots[6], found: true},
 		// A missed slot votes for the latest block before it.

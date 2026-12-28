@@ -1,15 +1,14 @@
 package checkconsensusbuildersstatus
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/assertoor/pkg/vars"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -151,9 +150,16 @@ func (t *Task) runBuilderStatusCheck(_ context.Context) bool {
 		return false
 	}
 
-	pubkey := []byte{}
+	var pubkey phase0.BLSPubKey
+
 	if t.config.BuilderPubKey != "" {
-		pubkey = common.FromHex(t.config.BuilderPubKey)
+		parsed, err := consensus.ParseRequestPubkey(t.config.BuilderPubKey)
+		if err != nil {
+			t.logger.Errorf("check failed: %v", err)
+			return false
+		}
+
+		pubkey = parsed
 	}
 
 	for _, info := range builderSet {
@@ -164,7 +170,7 @@ func (t *Task) runBuilderStatusCheck(_ context.Context) bool {
 			continue
 		}
 
-		if t.config.BuilderPubKey != "" && !bytes.Equal(pubkey, builderPubkey) {
+		if t.config.BuilderPubKey != "" && pubkey != consensus.RequestPubkey(&builder.PublicKey, builder.Version) {
 			continue
 		}
 

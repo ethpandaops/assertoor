@@ -334,16 +334,20 @@ func (t *Task) generateConsolidation(ctx context.Context, accountIdx uint64, onC
 
 	if t.config.TargetValidatorIndex == nil {
 		// select by public key
-		targetPubkey := ethcommon.FromHex(t.config.TargetPublicKey)
+		targetPubkey, err := consensus.ParseRequestPubkey(t.config.TargetPublicKey)
+		if err != nil {
+			return nil, err
+		}
+
 		for _, val := range validatorSet {
-			if bytes.Equal(consensus.ValidatorPubkey(val.Validator), targetPubkey) {
+			if consensus.ValidatorRequestPubkey(val.Validator) == targetPubkey {
 				targetValidator = val
 				break
 			}
 		}
 
 		if targetValidator == nil {
-			return nil, fmt.Errorf("target validator (pubkey: 0x%x) not found", targetPubkey)
+			return nil, fmt.Errorf("target validator (pubkey: %v) not found", targetPubkey)
 		}
 	} else {
 		targetValidator = validatorSet[phase0.ValidatorIndex(*t.config.TargetValidatorIndex)]

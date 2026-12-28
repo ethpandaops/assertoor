@@ -170,7 +170,7 @@ func (t *Task) Execute(_ context.Context) error {
 
 		// Check withdrawal credentials prefix
 		if t.config.WithdrawalCredsPrefix != "" {
-			credsHex := fmt.Sprintf("0x%x", validator.Validator.WithdrawalCredentials)
+			credsHex := fmt.Sprintf("0x%x", consensus.ValidatorWithdrawalCredentials(validator.Validator))
 			if !strings.HasPrefix(credsHex, t.config.WithdrawalCredsPrefix) {
 				continue
 			}
@@ -220,7 +220,7 @@ func (t *Task) Execute(_ context.Context) error {
 			Balance:               uint64(validator.Balance),
 			Status:                validator.Status.String(),
 			EffectiveBalance:      uint64(validator.Validator.EffectiveBalance),
-			WithdrawalCredentials: fmt.Sprintf("0x%x", validator.Validator.WithdrawalCredentials),
+			WithdrawalCredentials: fmt.Sprintf("0x%x", consensus.ValidatorWithdrawalCredentials(validator.Validator)),
 			ActivationEpoch:       uint64(validator.Validator.ActivationEpoch),
 			ExitEpoch:             uint64(validator.Validator.ExitEpoch),
 			WithdrawableEpoch:     uint64(validator.Validator.WithdrawableEpoch),

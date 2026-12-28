@@ -444,7 +444,7 @@ func (t *Task) checkBlockDeposits(block *consensus.Block, blockData *all.SignedB
 			found := false
 
 			for _, deposit := range deposits {
-				if deposit.Data.PublicKey.String() == pubkey {
+				if consensus.MatchesPubkey(pubkey, deposit.Data.PublicKey) {
 					found = true
 					break
 				}
@@ -484,7 +484,7 @@ func (t *Task) checkBlockExits(block *consensus.Block, blockData *all.SignedBeac
 					continue
 				}
 
-				if consensus.ValidatorPubkeyString(validator.Validator) == pubkey {
+				if consensus.MatchesPubkey(pubkey, consensus.ValidatorRequestPubkey(validator.Validator)) {
 					found = true
 					break
 				}
@@ -539,7 +539,7 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *all.Signed
 							continue
 						}
 
-						if consensus.ValidatorPubkeyString(validator.Validator) == expectedSlashing.PublicKey {
+						if consensus.MatchesPubkey(expectedSlashing.PublicKey, consensus.ValidatorRequestPubkey(validator.Validator)) {
 							found = true
 							break
 						}
@@ -562,7 +562,7 @@ func (t *Task) checkBlockSlashings(block *consensus.Block, blockData *all.Signed
 						continue
 					}
 
-					if consensus.ValidatorPubkeyString(validator.Validator) == expectedSlashing.PublicKey {
+					if consensus.MatchesPubkey(expectedSlashing.PublicKey, consensus.ValidatorRequestPubkey(validator.Validator)) {
 						found = true
 						break
 					}
@@ -627,7 +627,7 @@ func (t *Task) checkBlockBlsChanges(block *consensus.Block, blockData *all.Signe
 					continue
 				}
 
-				if consensus.ValidatorPubkeyString(validator.Validator) == expectedBlsChange.PublicKey {
+				if consensus.MatchesPubkey(expectedBlsChange.PublicKey, consensus.ValidatorRequestPubkey(validator.Validator)) {
 					if expectedBlsChange.Address != "" && !strings.EqualFold(expectedBlsChange.Address, blsChange.Message.ToExecutionAddress.String()) {
 						t.logger.Warnf("check failed: bls change found, but execution address does not match (have: %v, want: %v)", blsChange.Message.ToExecutionAddress.String(), expectedBlsChange.Address)
 					} else {
@@ -677,7 +677,7 @@ func (t *Task) checkBlockWithdrawals(block *consensus.Block, blockData *all.Sign
 					continue
 				}
 
-				if consensus.ValidatorPubkeyString(validator.Validator) == expectedWithdrawal.PublicKey {
+				if consensus.MatchesPubkey(expectedWithdrawal.PublicKey, consensus.ValidatorRequestPubkey(validator.Validator)) {
 					withdrawalAmount := big.NewInt(0).SetUint64(uint64(withdrawal.Amount))
 
 					switch {
@@ -764,7 +764,7 @@ func (t *Task) checkBlockDepositRequests(block *consensus.Block, blockData *all.
 
 		requestLoop:
 			for _, depositRequest := range depositRequests {
-				if expectedDepositRequest.PublicKey == "" || depositRequest.Pubkey.String() == expectedDepositRequest.PublicKey {
+				if expectedDepositRequest.PublicKey == "" || consensus.MatchesPubkey(expectedDepositRequest.PublicKey, depositRequest.Pubkey) {
 					depositAmount := big.NewInt(0).SetUint64(uint64(depositRequest.Amount))
 
 					switch {
@@ -806,19 +806,15 @@ func (t *Task) checkBlockWithdrawalRequests(block *consensus.Block, blockData *a
 		for _, expectedWithdrawalRequest := range t.config.ExpectWithdrawalRequests {
 			found := false
 
-			var expectedAddress, expectedPubKey []byte
+			var expectedAddress []byte
 
 			if expectedWithdrawalRequest.SourceAddress != "" {
 				expectedAddress = common.FromHex(expectedWithdrawalRequest.SourceAddress)
 			}
 
-			if expectedWithdrawalRequest.ValidatorPubkey != "" {
-				expectedPubKey = common.FromHex(expectedWithdrawalRequest.ValidatorPubkey)
-			}
-
 		requestLoop:
 			for _, withdrawalRequest := range withdrawalRequests {
-				if expectedWithdrawalRequest.ValidatorPubkey == "" || bytes.Equal(withdrawalRequest.ValidatorPubkey[:], expectedPubKey) {
+				if expectedWithdrawalRequest.ValidatorPubkey == "" || consensus.MatchesPubkey(expectedWithdrawalRequest.ValidatorPubkey, withdrawalRequest.ValidatorPubkey) {
 					withdrawalAmount := big.NewInt(0).SetUint64(uint64(withdrawalRequest.Amount))
 
 					switch {
@@ -860,28 +856,20 @@ func (t *Task) checkBlockConsolidationRequests(block *consensus.Block, blockData
 		for _, expectedConsolidationRequest := range t.config.ExpectConsolidationRequests {
 			found := false
 
-			var expectedAddress, expectedSrcPubKey, expectedTgtPubKey []byte
+			var expectedAddress []byte
 
 			if expectedConsolidationRequest.SourceAddress != "" {
 				expectedAddress = common.FromHex(expectedConsolidationRequest.SourceAddress)
 			}
 
-			if expectedConsolidationRequest.SourcePubkey != "" {
-				expectedSrcPubKey = common.FromHex(expectedConsolidationRequest.SourcePubkey)
-			}
-
-			if expectedConsolidationRequest.TargetPubkey != "" {
-				expectedTgtPubKey = common.FromHex(expectedConsolidationRequest.TargetPubkey)
-			}
-
 		requestLoop:
 			for _, consolidationRequest := range consolidationRequests {
-				if expectedConsolidationRequest.SourcePubkey == "" || bytes.Equal(consolidationRequest.SourcePubkey[:], expectedSrcPubKey) {
+				if expectedConsolidationRequest.SourcePubkey == "" || consensus.MatchesPubkey(expectedConsolidationRequest.SourcePubkey, consolidationRequest.SourcePubkey) {
 					switch {
 					case expectedConsolidationRequest.SourceAddress != "" && !bytes.Equal(expectedAddress, consolidationRequest.SourceAddress[:]):
 						t.logger.Warnf("check failed: consolidation request found, but source address does not match (have: 0x%x, want: 0x%x)", consolidationRequest.SourceAddress, expectedAddress)
-					case expectedConsolidationRequest.TargetPubkey != "" && !bytes.Equal(expectedTgtPubKey, consolidationRequest.TargetPubkey[:]):
-						t.logger.Warnf("check failed: consolidation request found, but target pubkey does not match (have: 0x%x, want: 0x%x)", consolidationRequest.SourceAddress, expectedAddress)
+					case expectedConsolidationRequest.TargetPubkey != "" && !consensus.MatchesPubkey(expectedConsolidationRequest.TargetPubkey, consolidationRequest.TargetPubkey):
+						t.logger.Warnf("check failed: consolidation request found, but target pubkey does not match (have: %v, want: %v)", consolidationRequest.TargetPubkey, expectedConsolidationRequest.TargetPubkey)
 
 					default:
 						found = true
@@ -925,7 +913,7 @@ func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockDat
 
 	requestLoop:
 		for _, builderDepositRequest := range builderDepositRequests {
-			if expectedRequest.PublicKey == "" || builderDepositRequest.Pubkey.String() == expectedRequest.PublicKey {
+			if expectedRequest.PublicKey == "" || consensus.MatchesPubkey(expectedRequest.PublicKey, builderDepositRequest.Pubkey) {
 				depositAmount := big.NewInt(0).SetUint64(uint64(builderDepositRequest.Amount))
 
 				switch {
@@ -965,19 +953,15 @@ func (t *Task) checkBlockBuilderExitRequests(block *consensus.Block, blockData *
 	for _, expectedRequest := range t.config.ExpectBuilderExitRequests {
 		found := false
 
-		var expectedAddress, expectedPubKey []byte
+		var expectedAddress []byte
 
 		if expectedRequest.SourceAddress != "" {
 			expectedAddress = common.FromHex(expectedRequest.SourceAddress)
 		}
 
-		if expectedRequest.BuilderPubkey != "" {
-			expectedPubKey = common.FromHex(expectedRequest.BuilderPubkey)
-		}
-
 	requestLoop:
 		for _, builderExitRequest := range builderExitRequests {
-			if expectedRequest.BuilderPubkey == "" || bytes.Equal(builderExitRequest.Pubkey[:], expectedPubKey) {
+			if expectedRequest.BuilderPubkey == "" || consensus.MatchesPubkey(expectedRequest.BuilderPubkey, builderExitRequest.Pubkey) {
 				switch {
 				case expectedRequest.SourceAddress != "" && !bytes.Equal(expectedAddress, builderExitRequest.SourceAddress[:]):
 					t.logger.Warnf("check failed: builder exit request found, but source address does not match (have: 0x%x, want: 0x%x)", builderExitRequest.SourceAddress, expectedAddress)
