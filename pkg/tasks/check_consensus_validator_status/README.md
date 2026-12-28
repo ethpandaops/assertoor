@@ -29,7 +29,7 @@ The `check_consensus_validator_status` task is focused on verifying the status o
   The maximum balance of the validator to match. Default: `null`.
 
 - **`withdrawalCredsPrefix`**:\
-  The withdrawal credentials prefix the validator should have. Default: `""`.
+  The withdrawal credentials prefix the validator should have. Izar has no withdrawal credentials: validators match `0x02` if their maximum effective balance is above 32 ETH, `0x01` if it isn't, and `0x00` without an execution address. Default: `""`.
 
 - **`failOnCheckMiss`**:\
   Determines the task's behavior if the validator's status does not match any of the statuses in `validatorStatus`. If `false`, the task will continue running and wait for the validator to match the expected status. If `true`, the task will fail immediately upon a status mismatch. Default: `false`.

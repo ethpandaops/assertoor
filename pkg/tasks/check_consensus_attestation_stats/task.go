@@ -10,6 +10,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/prysmaticlabs/go-bitfield"
@@ -298,40 +299,37 @@ func (t *Task) loadEpochDuties(ctx context.Context, epoch uint64, dependentBlock
 		return
 	}
 
-	attesterDuties := &attesterDuties{
+	t.attesterDutyMap[epoch][dependentBlock.Root] = t.newAttesterDuties(committees, validators)
+}
+
+// newAttesterDuties collects the duties of an epoch from its committees. The
+// validators and balance votes are measured against are those with a duty: every
+// active validator before izar, and only the epoch's attesting set from izar
+// onwards.
+func (t *Task) newAttesterDuties(committees []*v1.BeaconCommittee, validators map[phase0.ValidatorIndex]*v1all.Validator) *attesterDuties {
+	epochDuties := &attesterDuties{
 		duties: map[string][]*attesterDuty{},
 	}
 
-	for valIndex, validator := range validators {
-		if !t.matchesValidator(uint64(valIndex)) {
-			continue
-		}
-
-		if uint64(validator.Validator.ActivationEpoch) <= epoch && epoch < uint64(validator.Validator.ExitEpoch) {
-			attesterDuties.validatorCount++
-			attesterDuties.validatorBalance += uint64(validator.Validator.EffectiveBalance)
-		}
-	}
-
 	for _, committee := range committees {
+		k := fmt.Sprintf("%v-%v", uint64(committee.Slot), uint64(committee.Index))
+
 		for _, valIndex := range committee.Validators {
-			valIndexU64 := uint64(valIndex)
-
-			k := fmt.Sprintf("%v-%v", uint64(committee.Slot), uint64(committee.Index))
-			if attesterDuties.duties[k] == nil {
-				attesterDuties.duties[k] = make([]*attesterDuty, 0)
+			duty := &attesterDuty{
+				validator: uint64(valIndex),
+				balance:   uint64(validators[valIndex].Validator.EffectiveBalance),
+				matches:   t.matchesValidator(uint64(valIndex)),
 			}
+			epochDuties.duties[k] = append(epochDuties.duties[k], duty)
 
-			validator := validators[valIndex]
-			attesterDuties.duties[k] = append(attesterDuties.duties[k], &attesterDuty{
-				validator: valIndexU64,
-				balance:   uint64(validator.Validator.EffectiveBalance),
-				matches:   t.matchesValidator(valIndexU64),
-			})
+			if duty.matches {
+				epochDuties.validatorCount++
+				epochDuties.validatorBalance += duty.balance
+			}
 		}
 	}
 
-	t.attesterDutyMap[epoch][dependentBlock.Root] = attesterDuties
+	return epochDuties
 }
 
 func (t *Task) matchesValidator(index uint64) bool {
@@ -615,7 +613,7 @@ func (t *Task) aggregateEpochVotes(ctx context.Context, epoch uint64) []*epochVo
 
 				// A head vote matches the latest block at or before the attested slot.
 				// That is the parent only when the attestation is included one slot
-				// later; PQ needs at least two (MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+				// later.
 				headRoot, found := ancestorRootAtSlot(consensusBlockCache, *parentRoot, attData.Slot)
 				if found && bytes.Equal(attData.BeaconBlockRoot[:], headRoot[:]) {
 					if isNextEpoch {

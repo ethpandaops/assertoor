@@ -155,12 +155,20 @@ func (t *Task) runValidatorStatusCheck() bool {
 
 	currentIndex := uint64(0)
 	matchingValidators := uint64(0)
-	pubkey := []byte{}
 
-	var namePattern *regexp.Regexp
+	var (
+		pubkey      phase0.BLSPubKey
+		namePattern *regexp.Regexp
+	)
 
 	if t.config.ValidatorPubKey != "" {
-		pubkey = common.FromHex(t.config.ValidatorPubKey)
+		parsed, err := consensus.ParseRequestPubkey(t.config.ValidatorPubKey)
+		if err != nil {
+			t.logger.Errorf("check failed: %v", err)
+			return false
+		}
+
+		pubkey = parsed
 	}
 
 	if t.config.ValidatorNamePattern != "" {
@@ -189,7 +197,7 @@ func (t *Task) runValidatorStatusCheck() bool {
 			continue
 		}
 
-		if t.config.ValidatorPubKey != "" && !bytes.Equal(pubkey, consensus.ValidatorPubkey(validator.Validator)) {
+		if t.config.ValidatorPubKey != "" && pubkey != consensus.ValidatorRequestPubkey(validator.Validator) {
 			continue
 		}
 
@@ -251,7 +259,7 @@ func (t *Task) runValidatorStatusCheck() bool {
 			continue
 		}
 
-		if t.config.WithdrawalCredsPrefix != "" && !bytes.HasPrefix(validator.Validator.WithdrawalCredentials, common.FromHex(t.config.WithdrawalCredsPrefix)) {
+		if t.config.WithdrawalCredsPrefix != "" && !bytes.HasPrefix(consensus.ValidatorWithdrawalCredentials(validator.Validator), common.FromHex(t.config.WithdrawalCredsPrefix)) {
 			t.logger.Infof("check failed: withdrawal creds prefix mismatch")
 			continue
 		}

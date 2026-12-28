@@ -1,7 +1,6 @@
 package generatebuilderdeposits
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	cryptorand "crypto/rand"
@@ -20,6 +19,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/types"
 	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -83,6 +83,7 @@ type Task struct {
 	lastIndex           uint64
 	walletPrivKey       *ecdsa.PrivateKey
 	depositContractAddr ethcommon.Address
+	topUpPubkey         phase0.BLSPubKey
 }
 
 func NewTask(ctx *types.TaskContext, options *types.TaskOptions) (types.Task, error) {
@@ -129,6 +130,13 @@ func (t *Task) LoadConfig() error {
 		}
 
 		t.logger.Infof("builder key seed: 0x%x", t.builderKeySeed)
+	}
+
+	if config.PublicKey != "" {
+		t.topUpPubkey, err = consensus.ParseRequestPubkey(config.PublicKey)
+		if err != nil {
+			return err
+		}
 	}
 
 	t.walletPrivKey, err = crypto.HexToECDSA(config.WalletPrivkey)
@@ -394,7 +402,7 @@ func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, on
 	clientPool := t.ctx.Scheduler.GetServices().ClientPool()
 	builderSet := clientPool.GetConsensusPool().GetBuilderSet()
 
-	var builderPubkey []byte
+	var pub common.BLSPubkey
 
 	var builderPrivkey *e2types.BLSPrivateKey
 
@@ -407,18 +415,18 @@ func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, on
 		}
 
 		builderPrivkey = builderPriv
-		builderPubkey = builderPrivkey.PublicKey().Marshal()
+		copy(pub[:], builderPrivkey.PublicKey().Marshal())
 
-		t.logger.Debugf("generated builder pubkey %v: 0x%x", builderKeyPath, builderPubkey)
+		t.logger.Debugf("generated builder pubkey %v: %v", builderKeyPath, pub.String())
 	} else {
-		builderPubkey = ethcommon.FromHex(t.config.PublicKey)
+		pub = common.BLSPubkey(t.topUpPubkey)
 	}
 
 	var existingBuilder *consensus.BuilderInfo
 
 	for i := range builderSet {
 		builder := builderSet[i].Builder
-		if bytes.Equal(consensus.PubkeyBytes(&builder.PublicKey, builder.Version), builderPubkey) {
+		if consensus.RequestPubkey(&builder.PublicKey, builder.Version) == phase0.BLSPubKey(pub) {
 			existingBuilder = builderSet[i]
 			break
 		}
@@ -429,10 +437,6 @@ func (t *Task) generateBuilderDeposit(ctx context.Context, accountIdx uint64, on
 	} else if t.builderKeySeed == nil && existingBuilder == nil {
 		t.logger.Warnf("builder not found on chain for top-up deposit")
 	}
-
-	var pub common.BLSPubkey
-
-	copy(pub[:], builderPubkey)
 
 	withdrCreds, err := t.builderWithdrawalCredentials()
 	if err != nil {

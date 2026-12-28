@@ -5,6 +5,7 @@ The `check_consensus_attestation_stats` task is designed to monitor attestation 
 
 #### Task Behavior
 - The task monitors attestation statistics over a specified number of epochs.
+- Percentages are weighted by effective balance and relative to the validators with an attester duty in the epoch. From izar onwards that is only the epoch's attesting set, not every active validator.
 - By default, the task returns immediately when the attestation criteria are met.
 - Use `continueOnPass: true` to keep monitoring even after success.
 

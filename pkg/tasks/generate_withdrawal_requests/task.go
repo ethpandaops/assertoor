@@ -61,6 +61,7 @@ type Task struct {
 	lastIndex              uint64
 	walletPrivKey          *ecdsa.PrivateKey
 	withdrawalContractAddr ethcommon.Address
+	sourcePubkey           phase0.BLSPubKey
 }
 
 func NewTask(ctx *types.TaskContext, options *types.TaskOptions) (types.Task, error) {
@@ -104,6 +105,13 @@ func (t *Task) LoadConfig() error {
 		t.sourceSeed, err = t.mnemonicToSeed(config.SourceMnemonic)
 		if err != nil {
 			return fmt.Errorf("failed parsing sourceMnemonic: %v", err)
+		}
+	}
+
+	if config.SourcePubkey != "" {
+		t.sourcePubkey, err = consensus.ParseRequestPubkey(config.SourcePubkey)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -302,7 +310,7 @@ func (t *Task) generateWithdrawal(ctx context.Context, accountIdx uint64, onComp
 	var sourcePubkey []byte
 
 	if t.config.SourcePubkey != "" {
-		sourcePubkey = ethcommon.FromHex(t.config.SourcePubkey)
+		sourcePubkey = t.sourcePubkey[:]
 	} else {
 		var sourceValidator *v1all.Validator
 

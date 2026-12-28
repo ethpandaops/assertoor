@@ -134,8 +134,8 @@ func TestSubmitAttesterSlashing(t *testing.T) {
 
 // TestSubmitProposerSlashing asserts that a proposer slashing is submitted in
 // the layout of its fork: the Eth-Consensus-Version header follows the
-// slashing's version and a pre-pq header signature is a 96-byte BLS signature,
-// even though the agnostic container holds it in a field sized for pq.
+// slashing's version and a pre-izar header signature is a 96-byte BLS signature,
+// even though the agnostic container holds it in a field sized for izar.
 func TestSubmitProposerSlashing(t *testing.T) {
 	var (
 		gotHeader string

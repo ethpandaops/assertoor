@@ -21,7 +21,7 @@ This task retrieves validators from the consensus layer that match specified fil
 - **`maxValidatorIndex`** *(uint64)*: Maximum validator index
 
 ### Other Filtering
-- **`withdrawalCredsPrefix`** *(string)*: Required prefix for withdrawal credentials (e.g., "0x01", "0x02")
+- **`withdrawalCredsPrefix`** *(string)*: Required prefix for withdrawal credentials (e.g., "0x01", "0x02"). Izar has no withdrawal credentials: validators match `0x02` if their maximum effective balance is above 32 ETH, `0x01` if it isn't, and `0x00` without an execution address.
 
 ### Output Options
 - **`maxResults`** *(int)*: Maximum number of validators to return (default: 100)
