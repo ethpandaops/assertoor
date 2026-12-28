@@ -161,6 +161,8 @@ func (cache *BlockCache) SetClientSpecs(specValues map[string]interface{}) error
 		return err
 	}
 
+	specs.fillSkippedForks(specValues)
+
 	if specs.SlotDurationMs == 0 {
 		if secondsPerSlot, ok := specValues["SECONDS_PER_SLOT"]; ok {
 			if v, vOk := secondsPerSlot.(time.Duration); vOk {

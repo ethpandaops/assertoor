@@ -15,6 +15,7 @@ import (
 	"github.com/ethpandaops/assertoor/pkg/clients/consensus"
 	"github.com/ethpandaops/assertoor/pkg/clients/execution"
 	"github.com/ethpandaops/assertoor/pkg/types"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -57,6 +58,7 @@ type Task struct {
 	lastIndex        uint64
 	walletPrivKey    *ecdsa.PrivateKey
 	exitContractAddr ethcommon.Address
+	sourcePubkey     phase0.BLSPubKey
 }
 
 func NewTask(ctx *types.TaskContext, options *types.TaskOptions) (types.Task, error) {
@@ -100,6 +102,13 @@ func (t *Task) LoadConfig() error {
 		t.sourceSeed, err = t.mnemonicToSeed(config.SourceMnemonic)
 		if err != nil {
 			return fmt.Errorf("failed parsing sourceMnemonic: %v", err)
+		}
+	}
+
+	if config.SourcePubkey != "" {
+		t.sourcePubkey, err = consensus.ParseRequestPubkey(config.SourcePubkey)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -293,7 +302,7 @@ func (t *Task) generateBuilderExit(ctx context.Context, accountIdx uint64, onCom
 	var builderPubkey []byte
 
 	if t.config.SourcePubkey != "" {
-		builderPubkey = ethcommon.FromHex(t.config.SourcePubkey)
+		builderPubkey = t.sourcePubkey[:]
 	} else {
 		// derive builder key from mnemonic
 		builderKeyPath := fmt.Sprintf("m/12381/3600/%d/0/0", accountIdx)
@@ -304,10 +313,6 @@ func (t *Task) generateBuilderExit(ctx context.Context, accountIdx uint64, onCom
 		}
 
 		builderPubkey = builderPrivkey.PublicKey().Marshal()
-	}
-
-	if len(builderPubkey) != 48 {
-		return nil, fmt.Errorf("invalid builder pubkey length: %d (want 48)", len(builderPubkey))
 	}
 
 	// select clients

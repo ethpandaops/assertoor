@@ -117,3 +117,49 @@ func TestSetClientSpecsForkDefaults(t *testing.T) {
 		t.Errorf("DataVersionAtSlot = %v, want electra: unreported forks must not activate", got)
 	}
 }
+
+// TestSetClientSpecsSkippedFork covers a client that omits a fork it never runs,
+// as Nimbus does for heze when izar activates at the same epoch.
+func TestSetClientSpecsSkippedFork(t *testing.T) {
+	specValues := func(hezeEpoch, izarEpoch uint64) map[string]interface{} {
+		return map[string]interface{}{
+			"SLOTS_PER_EPOCH":  uint64(32),
+			"GLOAS_FORK_EPOCH": uint64(0),
+			"HEZE_FORK_EPOCH":  hezeEpoch,
+			"IZAR_FORK_EPOCH":  izarEpoch,
+		}
+	}
+	withoutHeze := func(izarEpoch uint64) map[string]interface{} {
+		values := specValues(0, izarEpoch)
+		delete(values, "HEZE_FORK_EPOCH")
+
+		return values
+	}
+
+	tests := []struct {
+		name          string
+		first, second map[string]interface{}
+		mismatch      bool
+	}{
+		{name: "OmittedSecond", first: specValues(0, 0), second: withoutHeze(0)},
+		{name: "OmittedFirst", first: withoutHeze(0), second: specValues(0, 0)},
+		{name: "HezeRunsBeforeIzar", first: specValues(5, 10), second: withoutHeze(10), mismatch: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cache, err := NewBlockCache(context.Background(), logrus.New(), 10)
+			if err != nil {
+				t.Fatalf("failed creating block cache: %v", err)
+			}
+
+			if err = cache.SetClientSpecs(test.first); err != nil {
+				t.Fatalf("failed setting first client specs: %v", err)
+			}
+
+			if err = cache.SetClientSpecs(test.second); (err != nil) != test.mismatch {
+				t.Errorf("second client specs error = %v, want mismatch %v", err, test.mismatch)
+			}
+		})
+	}
+}

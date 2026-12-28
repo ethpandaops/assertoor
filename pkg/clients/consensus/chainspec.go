@@ -59,6 +59,33 @@ func NewChainSpec() *ChainSpec {
 	}
 }
 
+// fillSkippedForks schedules every fork a beacon node left out of its spec at the
+// epoch of the next fork it does report. A client that supports a later fork may
+// omit one it never runs because both activate together, and has to read the same
+// as clients that report both.
+func (chain *ChainSpec) fillSkippedForks(specValues map[string]interface{}) {
+	forks := []struct {
+		key   string
+		epoch *uint64
+	}{
+		{"ALTAIR_FORK_EPOCH", &chain.AltairForkEpoch},
+		{"BELLATRIX_FORK_EPOCH", &chain.BellatrixForkEpoch},
+		{"CAPELLA_FORK_EPOCH", &chain.CappellaForkEpoch},
+		{"DENEB_FORK_EPOCH", &chain.DenebForkEpoch},
+		{"ELECTRA_FORK_EPOCH", &chain.ElectraForkEpoch},
+		{"FULU_FORK_EPOCH", &chain.FuluForkEpoch},
+		{"GLOAS_FORK_EPOCH", &chain.GloasForkEpoch},
+		{"HEZE_FORK_EPOCH", &chain.HezeForkEpoch},
+		{"IZAR_FORK_EPOCH", &chain.IzarForkEpoch},
+	}
+
+	for i := len(forks) - 2; i >= 0; i-- {
+		if _, reported := specValues[forks[i].key]; !reported {
+			*forks[i].epoch = *forks[i+1].epoch
+		}
+	}
+}
+
 // isForkActive reports whether the fork scheduled at forkEpoch is active at the
 // given slot. Unscheduled forks carry FarFutureEpoch (see NewChainSpec), so a
 // fork epoch of 0 correctly reads as "active since genesis". The comparison

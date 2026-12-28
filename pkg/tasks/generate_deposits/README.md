@@ -24,7 +24,7 @@ The `generate_deposits` task focuses on creating deposit transactions and sendin
   The total number of validator keys to generate from the mnemonic. This number determines how many unique deposit transactions will be created.
 
 - **`publicKey`**\
-  The publickey of the validator to generate a deposit for. This is for topup deposits only.
+  The publickey of the validator to generate a deposit for. This is for topup deposits only. An XMSS key (from izar onwards) can be given as the beacon API returns it or with its 8 byte zero prefix.
 
 - **`walletPrivkey`**:\
   The private key of the wallet from which the deposit will be made. This key is crucial for initiating the deposit transaction.

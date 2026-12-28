@@ -1,7 +1,6 @@
 package generatedeposits
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	cryptorand "crypto/rand"
@@ -23,6 +22,7 @@ import (
 	v1all "github.com/ethpandaops/go-eth2-client/api/v1/all"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/spamoor"
 	"github.com/ethpandaops/spamoor/txbuilder"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -82,6 +82,7 @@ type Task struct {
 	lastIndex           uint64
 	walletPrivKey       *ecdsa.PrivateKey
 	depositContractAddr ethcommon.Address
+	topUpPubkey         phase0.BLSPubKey
 }
 
 func NewTask(ctx *types.TaskContext, options *types.TaskOptions) (types.Task, error) {
@@ -128,6 +129,13 @@ func (t *Task) LoadConfig() error {
 		}
 
 		t.logger.Infof("validator key seed: 0x%x", t.valkeySeed)
+	}
+
+	if config.PublicKey != "" {
+		t.topUpPubkey, err = consensus.ParseRequestPubkey(config.PublicKey)
+		if err != nil {
+			return err
+		}
 	}
 
 	t.walletPrivKey, err = crypto.HexToECDSA(config.WalletPrivkey)
@@ -429,7 +437,7 @@ func (t *Task) generateDeposit(ctx context.Context, accountIdx uint64, onComplet
 	clientPool := t.ctx.Scheduler.GetServices().ClientPool()
 	validatorSet := t.ctx.Scheduler.GetServices().ClientPool().GetConsensusPool().GetValidatorSet()
 
-	var validatorPubkey []byte
+	var pub common.BLSPubkey
 
 	var validatorPrivkey *e2types.BLSPrivateKey
 
@@ -443,16 +451,16 @@ func (t *Task) generateDeposit(ctx context.Context, accountIdx uint64, onComplet
 
 		validatorPrivkey = validatorPriv
 
-		validatorPubkey = validatorPrivkey.PublicKey().Marshal()
-		t.logger.Debugf("generated validator pubkey %v: 0x%x", validatorKeyPath, validatorPubkey)
+		copy(pub[:], validatorPrivkey.PublicKey().Marshal())
+		t.logger.Debugf("generated validator pubkey %v: %v", validatorKeyPath, pub.String())
 	} else {
-		validatorPubkey = ethcommon.FromHex(t.config.PublicKey)
+		pub = common.BLSPubkey(t.topUpPubkey)
 	}
 
 	var validator *v1all.Validator
 
 	for _, val := range validatorSet {
-		if bytes.Equal(consensus.ValidatorPubkey(val.Validator), validatorPubkey) {
+		if consensus.ValidatorRequestPubkey(val.Validator) == phase0.BLSPubKey(pub) {
 			validator = val
 			break
 		}
@@ -464,11 +472,7 @@ func (t *Task) generateDeposit(ctx context.Context, accountIdx uint64, onComplet
 		t.logger.Warnf("validator not found on chain for topup deposit")
 	}
 
-	var pub common.BLSPubkey
-
 	var withdrCreds []byte
-
-	copy(pub[:], validatorPubkey)
 
 	switch {
 	case t.config.WithdrawalCredentials != "":

@@ -1,7 +1,9 @@
 package consensus
 
 import (
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
@@ -43,6 +45,25 @@ func RequestPubkey(key *all.PubKey, version spec.DataVersion) phase0.BLSPubKey {
 	}
 
 	return phase0.BLSPubKey(*key)
+}
+
+// ParseRequestPubkey parses a hex encoded public key into the 48-byte layout of
+// RequestPubkey. It takes the key as the beacon API returns it, so a bare XMSS
+// key, or in the request layout.
+func ParseRequestPubkey(pubkey string) (phase0.BLSPubKey, error) {
+	key, err := hex.DecodeString(strings.TrimPrefix(pubkey, "0x"))
+	if err != nil {
+		return phase0.BLSPubKey{}, fmt.Errorf("invalid public key: %w", err)
+	}
+
+	switch len(key) {
+	case phase0.PublicKeyLength:
+		return phase0.BLSPubKey(key), nil
+	case izar.XMSSPubKeySize:
+		return izar.XMSSPubKey(key).DepositPubKey(), nil
+	default:
+		return phase0.BLSPubKey{}, fmt.Errorf("invalid public key length: %d (want %d or %d)", len(key), phase0.PublicKeyLength, izar.XMSSPubKeySize)
+	}
 }
 
 // ValidatorRequestPubkey returns the public key that execution layer requests
