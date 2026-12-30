@@ -1,0 +1,10 @@
+name: Hegota (Heze / Bogota)
+description: |
+  Hegota-fork (CL Heze + EL Bogota) test suite targeting hegota-devnet-1
+  (consensus-specs v1.7.0, leanVM bindings-v0.25.0, sys-asm@38c6ece0).
+
+  Covers the joint Gloas/Amsterdam to Heze/Bogota fork transition, EIP-8483
+  post-quantum registration and standalone leanXMSS verifier predeploys,
+  EIP-8365 post-Heze 0x00 BLS deposit rejection, EIP-8141 frame transaction
+  readiness, and Bogota EL opcode and precompile checks (EIP-7851, EIP-8151,
+  EIP-8565, EIP-8163).

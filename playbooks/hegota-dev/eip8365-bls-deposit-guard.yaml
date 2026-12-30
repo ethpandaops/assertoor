@@ -1,0 +1,147 @@
+id: eip8365-bls-deposit-guard
+name: "EIP-8365 post-Heze 0x00 BLS deposit rejection and 0x02 control check"
+description: |
+  Validates EIP-8365 on hegota-devnet-1 after HEZE_FORK_EPOCH:
+
+  - generates a funded child wallet and two fresh mnemonics (control 0x02 and blocked 0x00)
+  - resolves the active deposit contract from config override or consensus chain specs
+  - submits a control 0x02 compounding deposit via EIP-6110 and confirms normal validator onboarding
+  - submits a post-Heze 0x00 BLS withdrawal-credential deposit and confirms consensus
+    processing skips creation of a new 0x00 validator without stalling finality
+  - checks that chain finality, attestation participation, and fork-choice remain clean
+version: 1.0.0
+tags: [hegota, heze, eip-8365, deposits, consensus, security]
+timeout: 1h
+config:
+  minClientCount: 2
+  walletPrivkey: ""
+  walletSeed: "eip8365-bls-deposit-guard"
+  # Leave empty to resolve DEPOSIT_CONTRACT_ADDRESS automatically from consensus specs.
+  depositContract: ""
+  blsWithdrawalCreds: "0x0000000000000000000000002222222222222222222222222222222222222222"
+  depositAmount: 32
+tasks:
+  - name: check_clients_are_healthy
+    title: "Check participating EL and CL clients are healthy"
+    timeout: 5m
+    configVars:
+      minClientCount: "minClientCount"
+
+  - name: get_consensus_specs
+    id: get_specs
+    title: "Fetch active consensus chain specification"
+
+  - name: check_consensus_slot_range
+    title: "Wait for HEZE_FORK_EPOCH activation before testing EIP-8365"
+    timeout: 30m
+    configVars:
+      minEpochNumber: "tasks.get_specs.outputs.specs.HEZE_FORK_EPOCH"
+
+  - name: generate_child_wallet
+    id: deposit_wallet
+    title: "Generate funded child wallet for control and guarded deposits"
+    config:
+      prefundMinBalance: "70000000000000000000" # 70 ETH (two 32 ETH deposits + gas)
+    configVars:
+      privateKey: "walletPrivkey"
+      walletSeed: "walletSeed"
+
+  - name: get_random_mnemonic
+    id: control_mnemonic
+    title: "Generate fresh mnemonic for control 0x02 validator"
+
+  - name: get_random_mnemonic
+    id: bls_guard_mnemonic
+    title: "Generate fresh mnemonic for blocked 0x00 validator"
+
+  - name: generate_deposits
+    id: submit_0x02_control_deposit
+    title: "Submit post-Heze 0x02 compounding control deposit"
+    timeout: 10m
+    config:
+      limitPerSlot: 1
+      limitTotal: 1
+      limitPending: 1
+      startIndex: 0
+      indexCount: 1
+      awaitReceipt: true
+      awaitInclusion: true
+      failOnReject: true
+    configVars:
+      walletPrivkey: "tasks.deposit_wallet.outputs.childWallet.privkey"
+      mnemonic: "tasks.control_mnemonic.outputs.mnemonic"
+      depositContract: "| if (.depositContract // \"\") != \"\" then .depositContract else .tasks.get_specs.outputs.specs.DEPOSIT_CONTRACT_ADDRESS end"
+      depositAmount: "depositAmount"
+      withdrawalCredentials: "| \"0x020000000000000000000000\" + (.tasks.deposit_wallet.outputs.childWallet.address | ltrimstr(\"0x\"))"
+
+  - name: check_consensus_validator_status
+    title: "Confirm control 0x02 deposit onboards normally in Heze"
+    timeout: 20m
+    config:
+      validatorStatus:
+        - pending_initialized
+        - pending_queued
+        - active_ongoing
+      withdrawalCredsPrefix: "0x02"
+      failOnCheckMiss: false
+    configVars:
+      validatorPubKey: "tasks.submit_0x02_control_deposit.outputs.validatorPubkeys[0]"
+
+  - name: generate_deposits
+    id: submit_0x00_blocked_deposit
+    title: "Submit post-Heze 0x00 BLS deposit (must not create a new validator)"
+    timeout: 10m
+    config:
+      limitPerSlot: 1
+      limitTotal: 1
+      limitPending: 1
+      startIndex: 0
+      indexCount: 1
+      awaitReceipt: true
+      awaitInclusion: true
+      failOnReject: false
+    configVars:
+      walletPrivkey: "tasks.deposit_wallet.outputs.childWallet.privkey"
+      mnemonic: "tasks.bls_guard_mnemonic.outputs.mnemonic"
+      depositContract: "| if (.depositContract // \"\") != \"\" then .depositContract else .tasks.get_specs.outputs.specs.DEPOSIT_CONTRACT_ADDRESS end"
+      depositAmount: "depositAmount"
+      withdrawalCredentials: "blsWithdrawalCreds"
+
+  - name: run_tasks_concurrent
+    title: "Confirm blocked 0x00 validator never activates while finality and zero forks hold"
+    timeout: 20m
+    config:
+      tasks:
+        - name: run_task_options
+          title: "Assert no new 0x00 BLS withdrawal-credential validator was activated"
+          config:
+            expectFailure: true
+            task:
+              name: check_consensus_validator_status
+              title: "Verify blocked 0x00 deposit pubkey does not enter pending or active state"
+              timeout: 10m
+              config:
+                validatorStatus:
+                  - pending_initialized
+                  - pending_queued
+                  - active_ongoing
+                withdrawalCredsPrefix: "0x00"
+                failOnCheckMiss: false
+              configVars:
+                validatorPubKey: "tasks.submit_0x00_blocked_deposit.outputs.validatorPubkeys[0]"
+        - name: check_consensus_finality
+          title: "Check consensus finality continues unaffected"
+          config:
+            minFinalizedEpochs: 2
+            maxUnfinalizedEpochs: 2
+        - name: check_consensus_attestation_stats
+          title: "Check attestation participation remains above SLA"
+          config:
+            minTargetPercent: 95
+            minHeadPercent: 80
+        - name: check_consensus_forks
+          title: "Check zero sustained forks across EIP-8365 guard test"
+          config:
+            minCheckEpochCount: 1
+            maxForkDistance: 1
+            maxForkCount: 0
