@@ -369,7 +369,12 @@ func (t *Task) awaitInclusion(ctx context.Context, blockSubscription *consensus.
 
 				execRequests, err := consensus.GetExecutionRequests(blockData, payload)
 				if err == nil {
-					for _, depositReq := range execRequests.BuilderDeposits {
+					builderDeposits := execRequests.BuilderDeposits
+					if blockData.Version >= spec.DataVersionIzar {
+						builderDeposits = execRequests.LegacyBuilderDeposits
+					}
+
+					for _, depositReq := range builderDeposits {
 						pubkeyStr := depositReq.Pubkey.String()
 						if pendingPubkeys[pubkeyStr] {
 							delete(pendingPubkeys, pubkeyStr)

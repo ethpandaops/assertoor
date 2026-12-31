@@ -7,7 +7,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/ethpandaops/ethwallclock v0.5.0
-	github.com/ethpandaops/go-eth2-client v0.1.16-0.20261224225232-5a69a5435939
+	github.com/ethpandaops/go-eth2-client v0.1.16-0.20261231134045-4de51ffbadc0
 	github.com/ethpandaops/service-authenticatoor v0.0.4
 	github.com/ethpandaops/spamoor v1.2.5
 	github.com/glebarez/go-sqlite v1.23.0
@@ -92,7 +92,7 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
-	github.com/pk910/dynamic-ssz v1.4.0 // indirect
+	github.com/pk910/dynamic-ssz v1.5.0 // indirect
 	github.com/pk910/hashtree-bindings v0.2.6 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
