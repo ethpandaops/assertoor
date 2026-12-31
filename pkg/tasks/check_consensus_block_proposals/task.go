@@ -897,6 +897,10 @@ func (t *Task) checkBlockBuilderDepositRequests(block *consensus.Block, blockDat
 	}
 
 	builderDepositRequests := executionRequests.BuilderDeposits
+	if blockData.Version >= spec.DataVersionIzar {
+		builderDepositRequests = executionRequests.LegacyBuilderDeposits
+	}
+
 	if len(builderDepositRequests) < t.config.MinBuilderDepositRequestCount {
 		t.logger.Infof("check failed for block %v [0x%x]: not enough builder deposit requests (want: >= %v, have: %v)", block.Slot, block.Root, t.config.MinBuilderDepositRequestCount, len(builderDepositRequests))
 		return false
