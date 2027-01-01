@@ -73,7 +73,7 @@ jobs:
         ref: ${{ inputs.ref }} # DO NOT REMOVE — builds exact branch HEAD, not the PR/base merge. See `ref` input def.
 
     - name: Set up Node.js
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@v7
       with:
         node-version: '20'
 
